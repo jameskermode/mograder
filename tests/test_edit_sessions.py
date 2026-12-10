@@ -832,3 +832,67 @@ class TestGraderMiddlewareWiring:
         # The middleware list passed to marimo's with_app includes our middleware
         # We verify by checking the import worked and the class is referenced
         assert hasattr(grader_asgi, "MarimoOptimizeMiddleware")
+
+
+# ---------------------------------------------------------------------------
+# marimo "Execution completed" browser notifications
+# ---------------------------------------------------------------------------
+
+
+class TestDisableRunNotifications:
+    """HTML from marimo sessions gets a stub that reports notifications as denied."""
+
+    PAGE = b"<!doctype html><html><head><title>x</title></head><body></body></html>"
+
+    def test_stub_inserted_at_start_of_head(self):
+        from mograder.core.edit_sessions import (
+            _NO_NOTIFICATIONS,
+            _disable_run_notifications,
+        )
+
+        out = _disable_run_notifications(self.PAGE)
+        assert out.startswith(b"<!doctype html><html><head>" + _NO_NOTIFICATIONS)
+        assert out.count(_NO_NOTIFICATIONS) == 1
+
+    def test_idempotent_and_no_head_unchanged(self):
+        from mograder.core.edit_sessions import _disable_run_notifications
+
+        once = _disable_run_notifications(self.PAGE)
+        assert _disable_run_notifications(once) == once
+        fragment = b"<div>no head here</div>"
+        assert _disable_run_notifications(fragment) == fragment
+
+    @pytest.mark.parametrize(
+        "content_type,injected",
+        [("text/html; charset=utf-8", True), ("application/javascript", False)],
+    )
+    def test_proxy_http_request(self, content_type, injected):
+        import asyncio
+
+        import httpx
+
+        from mograder.core.edit_sessions import _NO_NOTIFICATIONS, proxy_http_request
+
+        upstream = httpx.Response(
+            200,
+            content=self.PAGE,
+            headers={"content-type": content_type},
+            request=httpx.Request("GET", "http://127.0.0.1:7777/"),
+        )
+
+        class _Client:
+            async def request(self, **kwargs):
+                return upstream
+
+        class _Request:
+            method = "GET"
+            headers = {}
+
+            async def body(self):
+                return b""
+
+        resp = asyncio.run(
+            proxy_http_request(_Client(), _Request(), "http://127.0.0.1:7777/")
+        )
+        assert (_NO_NOTIFICATIONS in resp.body) is injected
+        assert int(resp.headers["content-length"]) == len(resp.body)

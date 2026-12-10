@@ -366,6 +366,25 @@ def _inject_loading_screen(content: bytes) -> bytes:
     return content.replace(b'<div id="root"></div>', _LOADING_SCREEN)
 
 
+# marimo's frontend sends a browser notification ("Execution completed") every
+# time a run finishes while its tab is in the background, asking for permission
+# first if needed; there is no setting to turn it off. On the hub every lecture
+# and workshop runs on open, so students get a stream of them. Report the
+# permission as denied, which marimo's check treats as "do not notify".
+_NO_NOTIFICATIONS = (
+    b"<script>try{window.Notification={permission:'denied',"
+    b"requestPermission:function(){return Promise.resolve('denied')}}}"
+    b"catch(e){}</script>"
+)
+
+
+def _disable_run_notifications(content: bytes) -> bytes:
+    """Insert the notification stub at the start of ``<head>``, before marimo's scripts."""
+    if b"<head>" not in content or _NO_NOTIFICATIONS in content:
+        return content
+    return content.replace(b"<head>", b"<head>" + _NO_NOTIFICATIONS, 1)
+
+
 class MarimoOptimizeMiddleware:
     """ASGI middleware: cache headers for hashed assets + loading screen.
 
@@ -413,7 +432,7 @@ class MarimoOptimizeMiddleware:
                 message = {**message, "headers": headers}
             elif message["type"] == "http.response.body" and is_html:
                 body = message.get("body", b"")
-                body = _inject_loading_screen(body)
+                body = _disable_run_notifications(_inject_loading_screen(body))
                 message = {**message, "body": body}
             await send(message)
 
@@ -458,8 +477,11 @@ async def proxy_http_request(client, request, target_url: str):
         content=body,
         timeout=60,
     )
+    content = resp.content
+    if "text/html" in resp.headers.get("content-type", ""):
+        content = _disable_run_notifications(content)
     return Response(
-        content=resp.content,
+        content=content,
         status_code=resp.status_code,
         headers=_filter_response_headers(resp.headers),
     )
