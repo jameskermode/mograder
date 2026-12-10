@@ -385,6 +385,53 @@ def _disable_run_notifications(content: bytes) -> bytes:
     return content.replace(b"<head>", b"<head>" + _NO_NOTIFICATIONS, 1)
 
 
+# Pages that get the stub must not share marimo's ETag: a browser holding a
+# copy cached before the stub existed would revalidate with that ETag, get 304
+# from marimo and keep the old page. Pages we modify get this suffix in their
+# ETag (bump it if the injected content changes). On requests, a suffixed
+# If-None-Match is unsuffixed before it reaches marimo, and an unsuffixed one
+# for a page (path ending in "/") is dropped, so stale copies are replaced.
+_ETAG_SUFFIX = "-mg1"
+_CONDITIONAL = ("if-none-match", "if-modified-since")
+
+
+def _tag_etag(value: str) -> str:
+    if _ETAG_SUFFIX in value:
+        return value
+    if value.endswith('"'):
+        return value[:-1] + _ETAG_SUFFIX + '"'
+    return value + _ETAG_SUFFIX
+
+
+def _fix_conditional_header_list(scope, path: str) -> list[tuple[bytes, bytes]]:
+    """ASGI version of ``_fix_conditional_headers`` (keeps duplicate headers)."""
+    headers = list(scope.get("headers", []))
+    inm = next((v for k, v in headers if k == b"if-none-match"), None)
+    suffix = _ETAG_SUFFIX.encode()
+    if inm is not None and suffix in inm:
+        return [
+            (k, v.replace(suffix, b"") if k == b"if-none-match" else v)
+            for k, v in headers
+        ]
+    if path.endswith("/"):
+        conditional = {c.encode() for c in _CONDITIONAL}
+        return [(k, v) for k, v in headers if k not in conditional]
+    return headers
+
+
+def _fix_conditional_headers(headers: dict[str, str], path: str) -> dict[str, str]:
+    """Translate or drop conditional request headers (see ``_ETAG_SUFFIX``)."""
+    inm = next((v for k, v in headers.items() if k.lower() == "if-none-match"), None)
+    if inm is not None and _ETAG_SUFFIX in inm:
+        return {
+            k: (v.replace(_ETAG_SUFFIX, "") if k.lower() == "if-none-match" else v)
+            for k, v in headers.items()
+        }
+    if path.endswith("/"):
+        return {k: v for k, v in headers.items() if k.lower() not in _CONDITIONAL}
+    return headers
+
+
 class MarimoOptimizeMiddleware:
     """ASGI middleware: cache headers for hashed assets + loading screen.
 
@@ -408,6 +455,7 @@ class MarimoOptimizeMiddleware:
         path = scope.get("path", "")
         is_asset = bool(_ASSET_PATH_RE.search(path))
         is_html = False  # determined from response headers
+        scope = {**scope, "headers": _fix_conditional_header_list(scope, path)}
 
         async def send_wrapper(message):
             nonlocal is_html
@@ -422,12 +470,25 @@ class MarimoOptimizeMiddleware:
                             b"public, max-age=31536000, immutable",
                         )
                     )
+                if message.get("status") == 304 and path.endswith("/"):
+                    headers = [
+                        (k, _tag_etag(v.decode("latin-1")).encode("latin-1"))
+                        if k == b"etag"
+                        else (k, v)
+                        for k, v in headers
+                    ]
                 # Detect HTML for loading screen injection
                 for k, v in headers:
                     if k == b"content-type" and b"text/html" in v:
                         is_html = True
                         # Remove content-length since body size will change
                         headers = [(k, v) for k, v in headers if k != b"content-length"]
+                        headers = [
+                            (k, _tag_etag(v.decode("latin-1")).encode("latin-1"))
+                            if k == b"etag"
+                            else (k, v)
+                            for k, v in headers
+                        ]
                         break
                 message = {**message, "headers": headers}
             elif message["type"] == "http.response.body" and is_html:
@@ -470,21 +531,25 @@ async def proxy_http_request(client, request, target_url: str):
     from starlette.responses import Response
 
     body = await request.body()
+    path = request.url.path if hasattr(request, "url") else ""
     resp = await client.request(
         method=request.method,
         url=target_url,
-        headers=_filter_headers(request.headers),
+        headers=_fix_conditional_headers(_filter_headers(request.headers), path),
         content=body,
         timeout=60,
     )
     content = resp.content
-    if "text/html" in resp.headers.get("content-type", ""):
+    headers = _filter_response_headers(resp.headers)
+    is_html = "text/html" in resp.headers.get("content-type", "")
+    if is_html:
         content = _disable_run_notifications(content)
-    return Response(
-        content=content,
-        status_code=resp.status_code,
-        headers=_filter_response_headers(resp.headers),
-    )
+    # a 304 for a page carries the ETag the browser stores, so tag it too
+    if is_html or (resp.status_code == 304 and path.endswith("/")):
+        headers = {
+            k: (_tag_etag(v) if k.lower() == "etag" else v) for k, v in headers.items()
+        }
+    return Response(content=content, status_code=resp.status_code, headers=headers)
 
 
 async def proxy_ws_relay(websocket, target_url: str) -> None:

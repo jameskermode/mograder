@@ -896,3 +896,81 @@ class TestDisableRunNotifications:
         )
         assert (_NO_NOTIFICATIONS in resp.body) is injected
         assert int(resp.headers["content-length"]) == len(resp.body)
+
+
+class TestInjectedPageETags:
+    """Modified pages get their own ETag, so stale cached copies are replaced."""
+
+    def test_tag_etag(self):
+        from mograder.core.edit_sessions import _ETAG_SUFFIX, _tag_etag
+
+        assert _tag_etag('"abc"') == f'"abc{_ETAG_SUFFIX}"'
+        assert _tag_etag(_tag_etag('"abc"')) == _tag_etag('"abc"')
+
+    def test_conditional_headers(self):
+        from mograder.core.edit_sessions import _fix_conditional_headers, _tag_etag
+
+        tagged = {"If-None-Match": _tag_etag('"abc"'), "Accept": "*/*"}
+        assert _fix_conditional_headers(tagged, "/run/u/l/") == {
+            "If-None-Match": '"abc"',
+            "Accept": "*/*",
+        }
+        stale = {"If-None-Match": '"abc"', "If-Modified-Since": "x", "Accept": "*/*"}
+        assert _fix_conditional_headers(stale, "/run/u/l/") == {"Accept": "*/*"}
+        # assets keep their own revalidation
+        assert _fix_conditional_headers(stale, "/run/u/l/assets/a.js") == stale
+
+    def test_proxy_tags_html_etag_and_drops_stale_validator(self):
+        import asyncio
+
+        import httpx
+
+        from mograder.core.edit_sessions import _tag_etag, proxy_http_request
+
+        seen = {}
+
+        class _Client:
+            async def request(self, **kwargs):
+                seen.update(kwargs["headers"])
+                return httpx.Response(
+                    200,
+                    content=b"<html><head></head></html>",
+                    headers={"content-type": "text/html", "etag": '"abc"'},
+                    request=httpx.Request("GET", "http://127.0.0.1:7777/"),
+                )
+
+        class _URL:
+            path = "/run/u/l/"
+
+        class _Request:
+            method = "GET"
+            url = _URL()
+            headers = {"if-none-match": '"abc"'}
+
+            async def body(self):
+                return b""
+
+        resp = asyncio.run(
+            proxy_http_request(_Client(), _Request(), "http://127.0.0.1:7777/")
+        )
+        assert "if-none-match" not in seen
+        assert resp.headers["etag"] == _tag_etag('"abc"')
+
+
+def test_middleware_conditional_header_list_keeps_duplicates():
+    from mograder.core.edit_sessions import _fix_conditional_header_list, _tag_etag
+
+    scope = {
+        "headers": [
+            (b"cookie", b"a=1"),
+            (b"cookie", b"b=2"),
+            (b"if-none-match", _tag_etag('"abc"').encode()),
+        ]
+    }
+    assert _fix_conditional_header_list(scope, "/") == [
+        (b"cookie", b"a=1"),
+        (b"cookie", b"b=2"),
+        (b"if-none-match", b'"abc"'),
+    ]
+    scope["headers"][2] = (b"if-none-match", b'"abc"')
+    assert _fix_conditional_header_list(scope, "/") == scope["headers"][:2]
