@@ -172,7 +172,8 @@ class InstructorOnly:
 
 
 async def _view_as_endpoint(scope, receive, send):
-    """``<base>/_view_as?role=marker`` switches to the marker view;
+    """``<base>/_view_as?role=marker`` switches to the marker view
+    (``&as=<marker>`` as that particular marker, one of ``MOGRADER_MARKERS``);
     ``?role=`` switches back. Real instructors only."""
     if scope["type"] != "http":
         return
@@ -184,6 +185,9 @@ async def _view_as_endpoint(scope, receive, send):
     qs = parse_qs(scope.get("query_string", b"").decode("latin-1"))
     role = (qs.get("role") or [""])[0]
     role = role if role == "marker" else ""
+    who = (qs.get("as") or [""])[0]
+    if role and who and who in MARKER_USERS:
+        role = f"marker:{who}"
     await send(
         {
             "type": "http.response.start",

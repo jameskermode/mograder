@@ -56,6 +56,33 @@ really drop to a marker's until *Switch back to instructor*
 (`_view_as?role=`). Like the hub's *view as student*, the switch is a cookie
 honoured only for real instructors.
 
+**Marking allocation (optional).** To give each marker only their share,
+allocate student groups per assignment in `mograder.toml`:
+
+```toml
+[[marking.allocation]]
+assignment = "A2"          # assignment name, or its prefix before "-"
+marker = "u1234567"        # one of MOGRADER_MARKERS
+name = "Facundo"           # optional, shown to instructors
+groups = ["PX914"]         # Moodle group names
+
+[[marking.allocation]]
+assignment = "A2"
+marker = "u7654321"
+groups = ["ES98E 15 credit", "ES98E 10 credit"]
+```
+
+Students' Moodle groups are recorded in the gradebook by
+`mograder moodle sync-users` and `mograder moodle fetch-submissions`
+(`sync-users --dry-run` lists them). With an allocation, a marker sees an
+assignment only if it is open for marking *and* allocated to them, and only
+the submissions of students in their groups, in the Submissions and Grading
+tabs and in the editor. A student with no recorded group is seen by
+instructors only. Instructors see *Group* and *Marker* columns in the
+Submissions tab, and *View as marker* offers one link per marker
+(`_view_as?role=marker&as=<marker>`). Without an allocation, every marker
+sees every submission of an open assignment.
+
 **SSH tunnel.** When the proxy reaches the grader through an SSH tunnel, all
 requests arrive from `localhost`; use `--trust-local-proxy`
 (`MOGRADER_TRUST_LOCAL_PROXY=1`) so the header is read there too, and bind

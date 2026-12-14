@@ -1780,7 +1780,20 @@ def moodle_fetch_submissions(ctx, assignment, course_id, url, token, output_dir,
 
     if output_dir is None:
         output_dir = Path(config.submitted_dir) / assignment
-    do_fetch_submissions(transport, assignment, Path(output_dir), force=force)
+    groups = do_fetch_submissions(transport, assignment, Path(output_dir), force=force)
+    _record_student_groups(config, groups)
+
+
+def _record_student_groups(config, groups: dict[str, list[str]]) -> None:
+    """Save students' Moodle groups in the gradebook (for marking allocation)."""
+    if not groups:
+        return
+    from mograder.grading.gradebook import Gradebook
+
+    db_path = Path.cwd() / config.gradebook
+    with Gradebook(db_path) as gb:
+        gb.set_student_groups(groups)
+    click.echo(f"Recorded groups for {len(groups)} student(s) in {_rel(db_path)}")
 
 
 @moodle_group.command("upload-feedback")
@@ -2292,10 +2305,14 @@ def moodle_sync_users(ctx, course_id, url, token, hub_url, hub_token, dry_run):
 
     if dry_run:
         for u in usernames:
-            _full = next(
-                (p["fullname"] for p in participants if p["username"] == u), ""
+            _p = next((p for p in participants if p["username"] == u), {})
+            _full = _p.get("fullname", "")
+            _groups = ", ".join(_p.get("groups", []))
+            click.echo(
+                f"  {u}"
+                + (f"  ({_full})" if _full else "")
+                + (f"  [{_groups}]" if _groups else "")
             )
-            click.echo(f"  {u}" + (f"  ({_full})" if _full else ""))
         return
 
     # Update gradebook with student names (for grader display)
@@ -2309,6 +2326,10 @@ def moodle_sync_users(ctx, course_id, url, token, hub_url, hub_token, dry_run):
         with Gradebook(db_path) as gb:
             gb.upsert_students(name_mapping)
         click.echo(f"Updated {len(name_mapping)} student names in {_rel(db_path)}")
+    _record_student_groups(
+        config,
+        {p["username"]: p["groups"] for p in participants if p.get("username") and p.get("groups")},
+    )
 
     if hub_url:
         import requests as req

@@ -22,7 +22,10 @@ MAX_AGE = 8 * 3600  # a test session, not a permanent switch
 
 
 def parse(value: str | None) -> tuple[str, str | None] | None:
-    """``"student"`` or ``"student|<ISO datetime>"`` → ``(role, as_of)``."""
+    """``"student"`` or ``"student|<ISO datetime>"`` → ``(role, as_of)``.
+
+    The role may name a person, ``"marker:<username>"`` (see :func:`apply`).
+    """
     if not value:
         return None
     role, _, as_of = unquote(value).partition("|")
@@ -47,17 +50,24 @@ def apply(user: dict, cookie_value: str | None, roles: set[str]) -> dict:
 
     A switched user has ``is_instructor`` False, ``is_<role>`` True,
     ``view_as`` (the role), ``as_of`` (ISO datetime or None) and
-    ``real_is_instructor`` True.
+    ``real_is_instructor`` True. A role ``"<role>:<username>"`` also views as
+    that person (``username`` becomes theirs, ``real_username`` keeps the
+    instructor's), e.g. a particular marker with their own allocation.
     """
     if not user or not user.get("is_instructor"):
         return user
     parsed = parse(cookie_value)
-    if parsed is None or parsed[0] not in roles:
+    role, _, who = (parsed[0] if parsed else "").partition(":")
+    if parsed is None or role not in roles:
         return {**user, "real_is_instructor": True}
-    role, as_of = parsed
+    as_of = parsed[1]
     switched = {**user, "is_instructor": False, "view_as": role, "as_of": as_of}
     switched[f"is_{role}"] = True
     switched["real_is_instructor"] = True
+    if who:
+        switched["real_username"] = user.get("username", "")
+        switched["username"] = who
+        switched["view_as_user"] = who
     return switched
 
 

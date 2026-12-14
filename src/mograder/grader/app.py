@@ -139,11 +139,55 @@ def _():
     def set_marking_open(name: str, is_open: bool) -> None:
         _marking.set_marking_open(COURSE_DIR, name, is_open)
 
+    # Optional marking allocation ([[marking.allocation]] in mograder.toml):
+    # which marker marks which student groups on each assignment
+    MARKING_ALLOCATION = MOGRADER_CONFIG.marking_allocation
+
+    def current_user() -> str:
+        """The request's username (a viewed-as marker's, when viewing as one)."""
+        return _get_user_attr("username", "") or ""
+
+    def group_lookup() -> dict:
+        """{student: [groups]} recorded in the gradebook (Moodle groups)."""
+        if not MARKING_ALLOCATION:
+            return {}
+        try:
+            with Gradebook(COURSE_DIR / MOGRADER_CONFIG.gradebook) as _gb:
+                return _gb.get_group_lookup()
+        except Exception:
+            return {}
+
+    def marker_assignments() -> set:
+        """Assignments the current marker sees (open and allocated to them)."""
+        return _marking.marker_assignments(
+            marking_open(), MARKING_ALLOCATION, current_user()
+        )
+
+    def visible_submissions(assignment: str, subs: list) -> list:
+        """Submissions the current user may see: all for instructors; for a
+        marker, those of students in their allocated groups."""
+        if is_instructor() or not MARKING_ALLOCATION:
+            return subs
+        _lookup = group_lookup()
+        return [
+            _s
+            for _s in subs
+            if _marking.marker_may_see(
+                MARKING_ALLOCATION, _lookup, assignment, _s.student, current_user()
+            )
+        ]
+
     def may_edit(path) -> bool:
         """Instructors may open any notebook; markers only autograded
-        submissions of assignments opened for marking."""
+        submissions of assignments opened for marking (and, with an
+        allocation, of students in their groups)."""
         return is_instructor() or _marking.marker_may_edit(
-            path, COURSE_DIR, DIR_NAMES.autograded
+            path,
+            COURSE_DIR,
+            DIR_NAMES.autograded,
+            marker=current_user(),
+            allocation=MARKING_ALLOCATION,
+            group_lookup=group_lookup(),
         )
 
     def get_user_display() -> str:
@@ -162,6 +206,7 @@ def _():
         DIR_NAMES,
         GRADEBOOK,
         Gradebook,
+        MARKING_ALLOCATION,
         MOGRADER_BIN,
         MOGRADER_CONFIG,
         TRANSPORT_READY,
@@ -172,14 +217,18 @@ def _():
         match_transport_assignment,
         moodle_grading_url,
         moodle_upload_url,
+        current_user,
         get_user_display,
+        group_lookup,
         is_instructor,
         is_marker,
+        marker_assignments,
         marking_open,
         may_edit,
         real_instructor,
         set_marking_open,
         view_as_role,
+        visible_submissions,
         alt,
         io,
         mo,
@@ -238,13 +287,14 @@ def _(
     assignments,
     get_selected,
     is_marker,
-    marking_open,
+    marker_assignments,
     mo,
     set_grading_index,
     set_selected,
 ):
     # markers see only the assignments the instructor has opened for marking
-    _open = marking_open() if is_marker() else None
+    # (and, with a marking allocation, that are allocated to them)
+    _open = marker_assignments() if is_marker() else None
     _options = {a.name: a.name for a in assignments if _open is None or a.name in _open}
     _current = get_selected()
     # Clear stale state if the previously selected assignment is no longer available
@@ -953,27 +1003,38 @@ def _(
     COURSE_DIR,
     DIR_NAMES,
     GRADEBOOK,
+    MARKING_ALLOCATION,
     MOGRADER_CONFIG,
     alt,
     assignment_dropdown,
     get_data_version,
     get_selected,
+    group_lookup,
+    is_instructor,
     mo,
     refresh_btn,
     set_action_log,
     set_pending_action,
     sp,
     sys,
+    visible_submissions,
 ):
     from mograder.grader.scanner import scan_submissions
+    from mograder.grader.marking import markers_for as _markers_for
 
     _refresh = refresh_btn.value, get_data_version()
     _selected = get_selected()
 
     if _selected:
-        _subs = scan_submissions(
-            COURSE_DIR, _selected, dir_names=DIR_NAMES, gradebook=GRADEBOOK
+        _subs = visible_submissions(
+            _selected,
+            scan_submissions(
+                COURSE_DIR, _selected, dir_names=DIR_NAMES, gradebook=GRADEBOOK
+            ),
         )
+        # instructors see each student's group and allocated marker
+        _show_alloc = bool(MARKING_ALLOCATION) and is_instructor()
+        _groups = group_lookup() if _show_alloc else {}
 
         def _open_editor(path):
             if MOGRADER_CONFIG.headless_edit:
@@ -1010,9 +1071,23 @@ def _(
                 _manual = _s.mark - _s.auto_mark
             elif _s.auto_mark is None and _s.mark is not None:
                 _manual = _s.mark
+            _alloc_cols = (
+                {
+                    "Group": ", ".join(_groups.get(_s.student, [])) or "—",
+                    "Marker": ", ".join(
+                        _markers_for(
+                            MARKING_ALLOCATION, _selected, _groups.get(_s.student, [])
+                        )
+                    )
+                    or "— (instructor)",
+                }
+                if _show_alloc
+                else {}
+            )
             _rows.append(
                 {
                     "Student": _s.student,
+                    **_alloc_cols,
                     "Status": "Graded"
                     if _s.graded
                     else ("Autograded" if _s.has_grading_cells else "Submitted"),
@@ -1198,6 +1273,7 @@ def _(
     get_selected,
     refresh_btn,
     set_grading_index,
+    visible_submissions,
 ):
     from mograder.grader.scanner import scan_submissions as _scan_subs
 
@@ -1209,7 +1285,9 @@ def _(
         grading_subs = _scan_subs(
             COURSE_DIR, _sel, dir_names=DIR_NAMES, gradebook=GRADEBOOK
         )
-        grading_subs = [s for s in grading_subs if s.autograded_path]
+        grading_subs = visible_submissions(
+            _sel, [s for s in grading_subs if s.autograded_path]
+        )
     else:
         grading_subs = []
     grading_assignment_name = _sel
@@ -1768,6 +1846,7 @@ def _(COURSE_DIR, DIR_NAMES, mo, set_pending_action):
 @app.cell
 def _(
     COURSE_DIR,
+    MARKING_ALLOCATION,
     action_log_content,
     active_editors_content,
     assignments_content,
@@ -1777,6 +1856,7 @@ def _(
     grading_content,
     is_marker,
     mo,
+    os,
     new_btn,
     new_name_input,
     real_instructor,
@@ -1788,19 +1868,47 @@ def _(
     _version = version_html()
     # Instructors can view the grader as a marker (GTA) to test it, like
     # Moodle's "Switch role to"; permissions really drop to a marker's
+    # marker display names from the allocation ("name" keys), else usernames
+    _marker_names = {
+        str(_e.get("marker")): str(_e.get("name") or _e.get("marker"))
+        for _e in MARKING_ALLOCATION
+        if _e.get("marker")
+    }
+    _markers = sorted(
+        {
+            _m.strip()
+            for _m in os.environ.get("MOGRADER_MARKERS", "").split(",")
+            if _m.strip()
+        }
+    )
     if view_as_role():
+        _who = get_user_display().split("@")[0]
+        _as = (
+            f" **{_marker_names.get(_who, _who)}**"
+            if _who in _markers
+            else ""
+        )
         _view_as_bar = mo.callout(
             mo.md(
-                f"**Viewing as {view_as_role()}**: you see and can do what a "
-                f"{view_as_role()} can (assignments open for marking only, no "
-                "Moodle). [Switch back to instructor](_view_as?role=)"
+                f"**Viewing as {view_as_role()}**{_as}: you see and can do what "
+                f"this {view_as_role()} can (assignments open for marking"
+                f"{' and allocated to them' if MARKING_ALLOCATION else ''} only, "
+                "no Moodle). [Switch back to instructor](_view_as?role=)"
             ),
             kind="warn",
         )
     elif real_instructor():
+        _links = ['<a href="_view_as?role=marker">View as marker</a>']
+        if MARKING_ALLOCATION and _markers:
+            _links = ["View as marker:"] + [
+                f'<a href="_view_as?role=marker&as={_m}">'
+                f"{_marker_names.get(_m, _m)}</a>"
+                for _m in _markers
+            ]
         _view_as_bar = mo.md(
             '<div style="text-align:right;font-size:0.85em">'
-            '<a href="_view_as?role=marker">View as marker</a></div>'
+            + " ".join(_links)
+            + "</div>"
         )
     else:
         _view_as_bar = mo.md("")

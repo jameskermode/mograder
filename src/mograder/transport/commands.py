@@ -175,12 +175,15 @@ def do_fetch_submissions(
     assignment: str,
     output_dir: Path,
     force: bool = False,
-) -> None:
+) -> dict[str, list[str]]:
     """Download all student submissions for an assignment.
 
     Tracks remote ``timemodified`` timestamps in a sidecar metadata file.
     Skips submissions that haven't changed since the last fetch (unless
     *force* is True).
+
+    Returns ``{username: [group, ...]}`` for submitters whose groups the
+    transport reports (Moodle), for recording in the gradebook.
     """
     try:
         submissions = transport.get_submissions(assignment)
@@ -191,6 +194,7 @@ def do_fetch_submissions(
     meta = _load_fetch_meta(output_dir)
     downloaded = 0
     skipped = 0
+    groups = {s.username: list(s.groups) for s in submissions if s.groups}
     for sub in submissions:
         if sub.status != "submitted":
             continue
@@ -221,6 +225,7 @@ def do_fetch_submissions(
     if skipped:
         parts.append(f"skipped {skipped} unchanged")
     click.echo(f"{', '.join(parts)} submission(s) in {_rel(output_dir)}")
+    return groups
 
 
 def do_upload_feedback(

@@ -65,6 +65,8 @@ class MograderConfig:
     hub_session_ttl: int = 3600
     hub_trusted_header: str = "X-Remote-User"
     hub_uv_cache_dir: str = ""
+    # [[marking.allocation]] — which marker marks which groups per assignment
+    marking_allocation: tuple[dict, ...] = ()
 
 
 DEFAULT_CONFIG = MograderConfig()
@@ -87,6 +89,7 @@ def load_config(course_dir: Path) -> MograderConfig:
     edit_links_data = data.get("edit_links", {})
     penalties = data.get("penalties", {})
     hub = data.get("hub", {})
+    marking = data.get("marking", {})
 
     # [[assignments]] with fallback to [[moodle.assignments]]
     top_assignments = tuple(data.get("assignments", []))
@@ -98,6 +101,9 @@ def load_config(course_dir: Path) -> MograderConfig:
         transport=data.get("transport", "moodle"),
         config_url=data.get("config_url"),
         assignments=assignments,
+        marking_allocation=tuple(
+            dict(e) for e in marking.get("allocation", []) if isinstance(e, dict)
+        ),
         moodle_csv=moodle.get("csv"),
         moodle_match_column=moodle.get("match_column", "Username"),
         moodle_name_column=moodle.get("name_column", "Full name"),

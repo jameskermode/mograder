@@ -263,7 +263,8 @@ class MoodleAPIClient:
     def list_participants(self, assignment_id: int) -> list[dict]:
         """List participants for an assignment.
 
-        Returns list of {id, username, fullname}.
+        Returns list of {id, username, fullname, groups}; ``groups`` holds the
+        names of the participant's Moodle groups (empty if none).
         """
         result = self._call(
             "mod_assign_list_participants",
@@ -276,6 +277,7 @@ class MoodleAPIClient:
                 "id": p["id"],
                 "username": p.get("username", ""),
                 "fullname": p.get("fullname", ""),
+                "groups": [g.get("name", "") for g in p.get("groups") or [] if g.get("name")],
             }
             for p in result
         ]

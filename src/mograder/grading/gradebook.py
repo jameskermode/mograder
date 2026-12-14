@@ -74,6 +74,7 @@ class Gradebook:
             "ALTER TABLE submissions ADD COLUMN penalty_pct REAL",
             "ALTER TABLE submissions ADD COLUMN penalised_mark REAL",
             "ALTER TABLE submissions ADD COLUMN submitted_at TEXT",
+            "ALTER TABLE students ADD COLUMN groups TEXT NOT NULL DEFAULT '[]'",
         ]:
             try:
                 self._conn.execute(stmt)
@@ -396,12 +397,40 @@ class Gradebook:
     # --- Students ---
 
     def upsert_students(self, mapping: dict[str, str]) -> None:
-        """Bulk insert or replace student name mappings."""
+        """Bulk insert or update student names (recorded groups are kept)."""
         with self._conn:
             self._conn.executemany(
-                "INSERT OR REPLACE INTO students (username, full_name) VALUES (?, ?)",
+                "INSERT INTO students (username, full_name) VALUES (?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET full_name = excluded.full_name",
                 mapping.items(),
             )
+
+    def set_student_groups(self, mapping: dict[str, list[str]]) -> None:
+        """Record each student's groups (e.g. Moodle groups such as cohorts),
+        replacing what was recorded; names are kept (the username stands in
+        for a student not yet named)."""
+        with self._conn:
+            self._conn.executemany(
+                "INSERT INTO students (username, full_name, groups) VALUES (?, ?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET groups = excluded.groups",
+                [
+                    (u, u, json.dumps(sorted({str(g) for g in groups})))
+                    for u, groups in mapping.items()
+                ],
+            )
+
+    def get_group_lookup(self) -> dict[str, list[str]]:
+        """Return {username: [group, ...]} for students with recorded groups."""
+        rows = self._conn.execute("SELECT username, groups FROM students").fetchall()
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            try:
+                groups = json.loads(r["groups"] or "[]")
+            except ValueError:
+                groups = []
+            if groups:
+                out[r["username"]] = [str(g) for g in groups]
+        return out
 
     def get_name_lookup(self) -> dict[str, str]:
         """Return {username: full_name} for all students."""

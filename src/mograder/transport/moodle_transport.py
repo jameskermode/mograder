@@ -45,6 +45,7 @@ class MoodleTransport:
         assignment_id = match["id"]
         participants = self.client.list_participants(assignment_id)
         user_map = {p["id"]: p["username"] or f"user_{p['id']}" for p in participants}
+        group_map = {p["id"]: tuple(p.get("groups", ())) for p in participants}
         raw = self.client.get_submissions(assignment_id)
         result = []
         for sub in raw:
@@ -62,6 +63,7 @@ class MoodleTransport:
                         url=pick["fileurl"],
                         status=sub.get("status", ""),
                         timemodified=pick.get("timemodified", 0),
+                        groups=group_map.get(sub["userid"], ()),
                     )
                 )
         return result

@@ -50,6 +50,7 @@ class RemoteSubmission:
     url: str
     status: str = "submitted"
     timemodified: int = 0  # Unix timestamp of last modification
+    groups: tuple[str, ...] = ()  # the student's groups (e.g. Moodle groups)
 
 
 @dataclass
