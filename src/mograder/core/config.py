@@ -21,6 +21,9 @@ class MograderConfig:
     moodle_name_column: str = "Full name"
     moodle_url: str | None = None
     moodle_course_id: int | None = None
+    # Username for participants whose username Moodle hides from the web
+    # service, e.g. "u{idnumber_digits}" (see MoodleAPIClient.list_participants)
+    moodle_username_template: str | None = None
     moodle_assignments: tuple[dict, ...] = ()
     # [https]
     https_url: str | None = None
@@ -109,6 +112,7 @@ def load_config(course_dir: Path) -> MograderConfig:
         moodle_name_column=moodle.get("name_column", "Full name"),
         moodle_url=moodle.get("url"),
         moodle_course_id=moodle.get("course_id"),
+        moodle_username_template=moodle.get("username_template"),
         moodle_assignments=moodle_assignments,
         https_url=https.get("url"),
         https_token=https.get("token"),

@@ -83,7 +83,11 @@ def build_transport(config) -> Transport:
             raise TransportError(
                 "No Moodle token found. Run 'mograder moodle login' first."
             )
-        client = MoodleAPIClient(url, cached["token"])
+        client = MoodleAPIClient(
+            url,
+            cached["token"],
+            username_template=getattr(config, "moodle_username_template", None),
+        )
         return MoodleTransport(client, course_id)
 
     raise TransportError(f"Unknown transport type: {transport_type!r}")

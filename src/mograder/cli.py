@@ -1558,7 +1558,9 @@ def _build_moodle_transport(ctx, course_id, url, token):
     config = ctx.obj["config"]
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
     return MoodleTransport(client, cid)
 
 
@@ -1735,7 +1737,9 @@ def moodle_submit(ctx, assignment, file, course_id, url, token, no_finalize, dry
 
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
 
     match = find_assignment(client, cid, assignment)
 
@@ -1839,7 +1843,9 @@ def moodle_upload_feedback(
     config = ctx.obj["config"]
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
 
     match = find_assignment(client, cid, assignment)
     assignment_id = match["id"]
@@ -1966,7 +1972,9 @@ def moodle_upload(ctx, assignment, files, course_id, url, token, dry_run, open):
     config = ctx.obj["config"]
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
 
     match = find_assignment(client, cid, assignment)
 
@@ -2038,7 +2046,9 @@ def moodle_feedback(ctx, assignment, course_id, url, token):
     config = ctx.obj["config"]
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
 
     match = find_assignment(client, cid, assignment)
     click.echo(f"Assignment: {match['name']} (id={match['id']})")
@@ -2094,7 +2104,9 @@ def moodle_sync(ctx, course_id, url, token, include_pattern, edit_links):
     config = ctx.obj["config"]
     url, token = resolve_credentials(url, token, config)
     cid = _get_course_id(course_id, config)
-    client = MoodleAPIClient(url, token)
+    client = MoodleAPIClient(
+        url, token, username_template=config.moodle_username_template
+    )
 
     toml_assignments = sync_assignments(client, cid, include_pattern=include_pattern)
 
@@ -2282,7 +2294,9 @@ def moodle_sync_users(ctx, course_id, url, token, hub_url, hub_token, dry_run):
 
     config = ctx.obj.get("config") or load_config(Path("."))
     moodle_url, moodle_token = resolve_credentials(url, token, config)
-    client = MoodleAPIClient(moodle_url, moodle_token)
+    client = MoodleAPIClient(
+        moodle_url, moodle_token, username_template=config.moodle_username_template
+    )
 
     # Find first assignment with a valid ID
     assignments = config.assignments or []

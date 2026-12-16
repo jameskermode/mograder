@@ -157,3 +157,22 @@ def test_view_as_a_particular_marker():
     # a marker cannot use the cookie to become someone else
     gta = {"username": "vv", "is_instructor": False, "is_marker": True}
     assert view_as.apply(gta, "marker:fc", {"marker"}) == gta
+
+
+def test_username_template_when_moodle_hides_usernames():
+    from mograder.transport.moodle_api import participant_username
+
+    assert participant_username({"username": "u1", "idnumber": "2"}, "u{idnumber_digits}") == "u1"
+    assert participant_username({"username": "", "idnumber": "1234567"}, "u{idnumber_digits}") == "u1234567"
+    assert participant_username({"idnumber": "ES1470235"}, "u{idnumber_digits}") == "u1470235"
+    assert participant_username({"idnumber": ""}, "u{idnumber_digits}") == ""
+    assert participant_username({"idnumber": "1234567"}) == ""
+    client = MoodleAPIClient("https://moodle.example", "tok", username_template="u{idnumber_digits}")
+    client._call = MagicMock(return_value=[{"id": 1, "username": "", "idnumber": "7654321"}])
+    assert client.list_participants(10)[0]["username"] == "u7654321"
+
+
+def test_config_loads_username_template(tmp_path):
+    (tmp_path / "mograder.toml").write_text('[moodle]\nusername_template = "u{idnumber_digits}"\n')
+    assert load_config(tmp_path).moodle_username_template == "u{idnumber_digits}"
+    assert load_config(tmp_path / "missing").moodle_username_template is None

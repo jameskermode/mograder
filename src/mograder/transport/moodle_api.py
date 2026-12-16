@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import click
@@ -19,14 +20,35 @@ class MoodleAPIError(Exception):
         super().__init__(message)
 
 
+def participant_username(p: dict, template: str | None = None) -> str:
+    """A participant's username: Moodle's own, else ``template`` formatted
+    with the participant's text fields plus ``idnumber_digits`` (the digits
+    of ``idnumber``). At Warwick, ``"u{idnumber_digits}"`` gives the SSO
+    username (idnumber 1234567 or ES1234567 -> u1234567). Empty if neither
+    is available or a field the template needs is empty."""
+    if p.get("username"):
+        return str(p["username"])
+    if not template:
+        return ""
+    fields = {k: str(v) for k, v in p.items() if isinstance(v, (str, int)) and v != ""}
+    digits = re.sub(r"\D", "", str(p.get("idnumber") or ""))
+    if digits:
+        fields["idnumber_digits"] = digits
+    try:
+        return template.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return ""
+
+
 class MoodleAPIClient:
     """Client for Moodle's REST Web Services API."""
 
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, username_template: str | None = None):
         self.base_url = url.rstrip("/")
         self.endpoint = f"{self.base_url}/webservice/rest/server.php"
         self.upload_endpoint = f"{self.base_url}/webservice/upload.php"
         self.token = token
+        self.username_template = username_template
 
     def _call(self, wsfunction: str, **params) -> dict | list:
         """Make a Moodle web service API call."""
@@ -264,7 +286,10 @@ class MoodleAPIClient:
         """List participants for an assignment.
 
         Returns list of {id, username, fullname, groups}; ``groups`` holds the
-        names of the participant's Moodle groups (empty if none).
+        names of the participant's Moodle groups (empty if none). Sites that
+        hide usernames from the web service ("Show user identity") return
+        none; ``username_template`` then builds one from the fields that are
+        returned (see :func:`participant_username`).
         """
         result = self._call(
             "mod_assign_list_participants",
@@ -275,7 +300,7 @@ class MoodleAPIClient:
         return [
             {
                 "id": p["id"],
-                "username": p.get("username", ""),
+                "username": participant_username(p, self.username_template),
                 "fullname": p.get("fullname", ""),
                 "groups": [g.get("name", "") for g in p.get("groups") or [] if g.get("name")],
             }
