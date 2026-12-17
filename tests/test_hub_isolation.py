@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import websockets
 from starlette.testclient import TestClient
 
 from mograder.core.auth import make_token
@@ -300,6 +302,59 @@ def test_sandboxed_session_needs_the_hubs_token(hub, sandboxed):
     assert denied.status_code in (401, 403, 303)
     assert page.status_code == 200 and "marimo" in page.text
     assert status.status_code == 200
+
+
+@pytest.mark.skipif(os.name == "nt", reason="system users")
+@pytest.mark.parametrize(
+    "use_bubblewrap", [False, pytest.param(True, marks=needs_bwrap)]
+)
+def test_student_can_save_their_work(hub, sandboxed, use_bubblewrap):
+    """Saving needs more than the notebook itself: marimo also takes a lock."""
+    sandboxed.use_bubblewrap = use_bubblewrap
+    notebook = hub.alice / "A1.py"
+    notebook.write_text(
+        "import marimo\napp = marimo.App()\n\n\n"
+        "@app.cell\ndef _():\n    x = 1\n    return\n",
+        encoding="utf-8",
+    )
+
+    async def run():
+        session = await sandboxed.get_or_spawn("alice", "A1")
+        base = f"127.0.0.1:{session.port}/edit/user/alice/A1/"
+        login = httpx.BasicAuth("hub", session.token)
+        try:
+            async with httpx.AsyncClient(auth=login, timeout=30) as c:
+                page = (await c.get(f"http://{base}")).text
+                token = re.search(r'"serverToken":\s*"([^"]+)"', page)
+                request = c.build_request("GET", f"http://{base}")
+                authorization = next(login.auth_flow(request)).headers["Authorization"]
+                async with websockets.connect(
+                    f"ws://{base}ws?session_id=s_abc123",
+                    additional_headers={"Authorization": authorization},
+                    max_size=None,
+                ) as ws:
+                    ready = json.loads(await ws.recv())
+                    return await c.post(
+                        f"http://{base}api/kernel/save",
+                        headers={
+                            "Marimo-Session-Id": "s_abc123",
+                            "Marimo-Server-Token": token.group(1) if token else "",
+                        },
+                        json={
+                            "cellIds": ready["data"]["cell_ids"],
+                            "codes": ["x = 2"],
+                            "names": ["_"],
+                            "configs": [{}],
+                            "filename": str(notebook),
+                            "persist": True,
+                        },
+                    )
+        finally:
+            await sandboxed.terminate("alice", "A1")
+
+    saved = asyncio.run(run())
+    assert saved.status_code == 200, saved.text
+    assert "x = 2" in notebook.read_text(encoding="utf-8")
 
 
 @needs_bwrap

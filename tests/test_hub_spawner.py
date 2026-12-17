@@ -221,6 +221,8 @@ class TestEnv:
         env = sm._build_env("alice", nb)
         assert "XDG_CONFIG_HOME" in env
         assert "XDG_DATA_HOME" in env
+        # marimo's save lock; its default place is read-only in the sandbox
+        assert env["XDG_STATE_HOME"].startswith(str(nb.parent))
         # HOME and XDG_CACHE_HOME should NOT be set
         assert "HOME" not in env
         assert "XDG_CACHE_HOME" not in env

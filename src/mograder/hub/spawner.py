@@ -327,6 +327,9 @@ class SessionManager:
         env["XDG_CONFIG_HOME"] = str(student_dir / ".config")
         self._ensure_autorun_config(student_dir / ".config")
         env["XDG_DATA_HOME"] = str(student_dir / ".local" / "share")
+        # marimo takes a lock here on every save; the default, in the home
+        # directory, is read-only in the sandbox, so saving would fail
+        env["XDG_STATE_HOME"] = str(student_dir / ".local" / "state")
         env["MOGRADER_DASHBOARD"] = "1"
         env.update(thread_env(self.session_threads))
         # Ensure uv is on PATH for marimo --sandbox mode
