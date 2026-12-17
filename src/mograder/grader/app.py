@@ -1883,11 +1883,7 @@ def _(
     )
     if view_as_role():
         _who = get_user_display().split("@")[0]
-        _as = (
-            f" **{_marker_names.get(_who, _who)}**"
-            if _who in _markers
-            else ""
-        )
+        _as = f" **{_marker_names.get(_who, _who)}**" if _who in _markers else ""
         _view_as_bar = mo.callout(
             mo.md(
                 f"**Viewing as {view_as_role()}**{_as}: you see and can do what "

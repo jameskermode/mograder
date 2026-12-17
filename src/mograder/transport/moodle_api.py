@@ -302,7 +302,9 @@ class MoodleAPIClient:
                 "id": p["id"],
                 "username": participant_username(p, self.username_template),
                 "fullname": p.get("fullname", ""),
-                "groups": [g.get("name", "") for g in p.get("groups") or [] if g.get("name")],
+                "groups": [
+                    g.get("name", "") for g in p.get("groups") or [] if g.get("name")
+                ],
             }
             for p in result
         ]

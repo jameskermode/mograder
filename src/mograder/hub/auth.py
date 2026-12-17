@@ -6,11 +6,12 @@ import base64
 import hashlib
 import hmac
 import http.cookies
+import os
 import time
 from pathlib import Path
 
 from mograder.core import view_as
-from mograder.core.auth import is_instructor, verify_token
+from mograder.core.auth import is_instructor, make_token, verify_token
 
 
 COOKIE_NAME = "mograder_session"
@@ -61,6 +62,57 @@ def verify_session_cookie(
     if not hmac.compare_digest(mac_hex, expected):
         return None
     return username
+
+
+# -- The hub's own requests to itself --
+
+_internal_secret = ""
+
+
+def set_internal_secret(secret: str) -> None:
+    """Remember the hub's secret for :func:`internal_headers` (same process)."""
+    global _internal_secret
+    _internal_secret = secret
+
+
+def internal_headers(username: str) -> dict[str, str]:
+    """Headers with which the dashboard calls the hub's API as *username*."""
+    return {"Authorization": f"Bearer {make_token(_internal_secret, username)}"}
+
+
+# -- Who is at the other end of a localhost connection --
+
+PROC_NET_TCP = Path("/proc/net/tcp")
+
+
+def _loopback_peer_uid(client_port: int, server_port: int) -> int | None:
+    """System user owning the client end of a 127.0.0.1 connection (Linux).
+
+    None if unknown: not Linux, or the client has already closed its socket
+    (the kernel then reports no owner, which must not pass for another user).
+    """
+    try:
+        lines = PROC_NET_TCP.read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        return None
+    local, remote = f"0100007F:{client_port:04X}", f"0100007F:{server_port:04X}"
+    for line in lines:
+        f = line.split()
+        if f[1] == local and f[2] == remote:
+            established, inode = f[3] == "01", f[9]
+            return int(f[7]) if established and inode != "0" else None
+    return None
+
+
+def local_proxy_peer(scope: dict) -> bool:
+    """Whether a localhost connection comes from a proxy or tunnel rather than
+    from a notebook: notebooks run as the hub's own system user, so a proxy
+    must run as a different one for its user header to be believed."""
+    client, server = scope.get("client"), scope.get("server")
+    if not client or not server or not hasattr(os, "getuid"):
+        return False
+    uid = _loopback_peer_uid(client[1], server[1] or 0)
+    return uid is not None and uid != os.getuid()
 
 
 # -- ASGI helpers --
@@ -127,7 +179,8 @@ class RemoteUserMiddleware:
 
     Auth chain:
     1. Session cookie
-    2. X-Remote-User from trusted proxy IP
+    2. X-Remote-User from a trusted proxy: a trusted IP, or on localhost a
+       process of another system user (see ``local_proxy_peer``)
     3. Authorization: Bearer token
     4. Dev mode fallback
     5. 403
@@ -176,7 +229,10 @@ class RemoteUserMiddleware:
             username = verify_session_cookie(self.secret, cookie_val)
 
         # 2. Check trusted proxy header
-        if username is None and client_ip in self.trusted_proxies:
+        if username is None and (
+            client_ip in self.trusted_proxies
+            or (client_ip == "127.0.0.1" and local_proxy_peer(scope))
+        ):
             header_user = _get_header(scope, self.trusted_header)
             if header_user:
                 username = header_user

@@ -380,6 +380,8 @@ def run_notebook(
     isolate_cwd: bool = False,
     use_bubblewrap: bool = False,
     support_dir: Path | None = None,
+    env: dict[str, str] | None = None,
+    wrap: Callable[[list[str], Path, list[Path]], list[str]] | None = None,
 ) -> NotebookResult:
     """Execute a notebook and return its check results.
 
@@ -396,6 +398,10 @@ def run_notebook(
     directory: data, images, helper modules) are copied next to it, so
     notebook-relative data paths work. The source notebook itself (which
     contains the solutions), HTML previews and zips are never copied.
+
+    *env* replaces this process's environment as the notebook's. *wrap* turns
+    the command, its working directory and the files it must be able to write
+    into the command to run (the hub's sandbox).
     """
     result = NotebookResult(path=notebook_path)
 
@@ -462,7 +468,10 @@ def run_notebook(
             # when stdin is a tty, causing the process to hang.
             cmd.append("--sandbox")
 
-        env = {**os.environ, "MOGRADER_SIDECAR_PATH": str(sidecar_path)}
+        env = {
+            **(os.environ if env is None else env),
+            "MOGRADER_SIDECAR_PATH": str(sidecar_path),
+        }
         # Ensure ~/.local/bin is on PATH so marimo can find uv for sandboxed
         # notebooks (e.g. when running under systemd with a minimal PATH).
         local_bin = str(Path.home() / ".local" / "bin")
@@ -516,6 +525,8 @@ def run_notebook(
         if _dot_local.is_dir():
             _bwrap_ro.append(_dot_local)
         cmd = _maybe_bwrap_cmd(cmd, notebook_cwd, use_bubblewrap, _bwrap_ro)
+        if wrap is not None:
+            cmd = wrap(cmd, notebook_cwd, [tmp_path, sidecar_path])
 
         if on_check is not None:
             # Stream mode: poll sidecar for live check results

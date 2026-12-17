@@ -222,6 +222,7 @@ class TestValidate:
             mock_result.cell_errors = 0
             mock_result.export_ok = True
             mock_result.export_error = ""
+            mock_result.html_path = None
             mock_run.return_value = mock_result
 
             resp = client.post("/validate/dev-user/hw1")
@@ -251,6 +252,7 @@ class TestValidate:
             mock_result.cell_errors = 0
             mock_result.export_ok = True
             mock_result.export_error = ""
+            mock_result.html_path = None
             mock_run.return_value = mock_result
             resp = client.post("/validate/dev-user/hw1")
 

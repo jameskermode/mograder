@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import time
 
@@ -9,7 +10,9 @@ import httpx
 from fastapi import APIRouter, Request, Response, WebSocket
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from mograder.core import view_as
 from mograder.core.edit_sessions import proxy_http_request, proxy_ws_relay
+from mograder.hub.auth import COOKIE_NAME
 
 log = logging.getLogger("mograder.hub")
 
@@ -21,6 +24,31 @@ def _get_client() -> httpx.AsyncClient:
     if _proxy_client is None or _proxy_client.is_closed:
         _proxy_client = httpx.AsyncClient(timeout=60)
     return _proxy_client
+
+
+def _session_auth(session) -> dict[str, str]:
+    """The credentials a session requires; only the hub has them, so other
+    notebooks on the machine cannot connect to its port."""
+    cred = base64.b64encode(f"hub:{session.token}".encode()).decode()
+    return {"authorization": f"Basic {cred}"}
+
+
+def _session_headers(request: Request, session) -> dict[str, str]:
+    """The browser's headers for a session, without its hub credentials: the
+    session runs student code, and the visitor may be an instructor."""
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k not in ("authorization", "cookie", "x-remote-user")
+    }
+    cookies = [
+        c.strip()
+        for c in request.headers.get("cookie", "").split(";")
+        if c.strip() and c.split("=")[0].strip() not in (COOKIE_NAME, view_as.COOKIE)
+    ]
+    if cookies:
+        headers["cookie"] = "; ".join(cookies)
+    return {**headers, **_session_auth(session)}
 
 
 def create_proxy_router(session_manager) -> APIRouter:
@@ -85,7 +113,9 @@ def create_proxy_router(session_manager) -> APIRouter:
             target_url += f"?{request.url.query}"
 
         try:
-            return await proxy_http_request(_get_client(), request, target_url)
+            return await proxy_http_request(
+                _get_client(), request, target_url, _session_headers(request, session)
+            )
         except httpx.ConnectError:
             return Response("Session unavailable", status_code=502)
 
@@ -108,7 +138,7 @@ def create_proxy_router(session_manager) -> APIRouter:
             target += f"?{websocket.url.query}"
 
         await websocket.accept()
-        await proxy_ws_relay(websocket, target)
+        await proxy_ws_relay(websocket, target, _session_auth(session))
 
     # -- Spinner page for deep links --
 
@@ -226,7 +256,9 @@ fetch(base + "{start_url}", {{method:"POST",credentials:"same-origin"}})
             target_url += f"?{request.url.query}"
 
         try:
-            return await proxy_http_request(_get_client(), request, target_url)
+            return await proxy_http_request(
+                _get_client(), request, target_url, _session_headers(request, session)
+            )
         except httpx.ConnectError:
             return Response("Lecture session unavailable", status_code=502)
 
@@ -251,6 +283,6 @@ fetch(base + "{start_url}", {{method:"POST",credentials:"same-origin"}})
             target += f"?{websocket.url.query}"
 
         await websocket.accept()
-        await proxy_ws_relay(websocket, target)
+        await proxy_ws_relay(websocket, target, _session_auth(session))
 
     return router

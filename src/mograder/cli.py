@@ -2342,7 +2342,11 @@ def moodle_sync_users(ctx, course_id, url, token, hub_url, hub_token, dry_run):
         click.echo(f"Updated {len(name_mapping)} student names in {_rel(db_path)}")
     _record_student_groups(
         config,
-        {p["username"]: p["groups"] for p in participants if p.get("username") and p.get("groups")},
+        {
+            p["username"]: p["groups"]
+            for p in participants
+            if p.get("username") and p.get("groups")
+        },
     )
 
     if hub_url:
@@ -3751,6 +3755,9 @@ def _start_hub_server(
         "-m",
         "uvicorn",
         "mograder.hub.app:app",
+        # the client address must be the real one: notebooks on this machine
+        # could otherwise claim another with X-Forwarded-For
+        "--no-proxy-headers",
         "--host",
         host,
         "--port",
@@ -3799,10 +3806,18 @@ def hub_check(course_dir):
         issues.append("marimo")
 
     # Check bwrap
-    if shutil.which("bwrap"):
-        click.echo("  [ok] bubblewrap available")
+    from mograder.hub.sandbox import sandbox_problem
+
+    problem = sandbox_problem()
+    if problem is None and config.use_bubblewrap:
+        click.echo("  [ok] bubblewrap sandbox works and is on")
+    elif problem is None:
+        click.echo("  [--] bubblewrap works but is off ([security] use_bubblewrap)")
+    elif config.use_bubblewrap:
+        click.echo(f"  [!!] bubblewrap sandbox does not work: {problem}")
+        issues.append("bubblewrap")
     else:
-        click.echo("  [--] bubblewrap not found (optional, recommended)")
+        click.echo(f"  [--] bubblewrap unavailable ({problem}); recommended")
 
     # Check directories
     nb_dir = Path(course_dir) / config.hub_notebooks_dir

@@ -100,6 +100,21 @@ else
     sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
 fi
 
+# Ubuntu 23.10+ blocks the user namespaces bubblewrap needs: allow them for it
+if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && [ ! -f /etc/apparmor.d/bwrap ]; then
+    echo "  Allowing bubblewrap to create user namespaces (AppArmor)..."
+    sudo tee /etc/apparmor.d/bwrap > /dev/null << 'APPARMOR'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+APPARMOR
+    sudo apparmor_parser -r /etc/apparmor.d/bwrap
+fi
+
 # Create service user
 if id mograder &>/dev/null; then
     echo "  mograder user already exists"

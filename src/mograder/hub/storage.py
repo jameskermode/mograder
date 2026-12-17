@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-import shutil
 import time
 from pathlib import Path
+
+from mograder.hub import safe_files
 
 
 class StorageManager:
@@ -79,7 +80,7 @@ class StorageManager:
         """Touch .fetched: when the user's copy was last taken from the release."""
         d = self.assignment_path(username, name).parent
         d.mkdir(parents=True, exist_ok=True)
-        (d / ".fetched").touch()
+        safe_files.touch(d / ".fetched")
 
     def release_updated(self, username: str, name: str) -> bool:
         """Whether the release was republished after the user's copy was taken.
@@ -111,7 +112,7 @@ class StorageManager:
         if release is None:
             raise FileNotFoundError(name)
         self.ensure_dir(username, name)
-        shutil.copy2(str(release), str(nb))
+        safe_files.write_bytes(nb, release.read_bytes())
         self.copy_support_files(username, name)
         self.mark_uploaded(username, name)
         self.mark_fetched(username, name)
@@ -121,19 +122,19 @@ class StorageManager:
         """Touch .uploaded marker."""
         d = self.assignment_path(username, assignment).parent
         d.mkdir(parents=True, exist_ok=True)
-        (d / ".uploaded").touch()
+        safe_files.touch(d / ".uploaded")
 
     def mark_exported(self, username: str, assignment: str) -> None:
         """Touch .exported marker."""
         d = self.assignment_path(username, assignment).parent
         d.mkdir(parents=True, exist_ok=True)
-        (d / ".exported").touch()
+        safe_files.touch(d / ".exported")
 
     def mark_submitted(self, username: str, assignment: str) -> None:
         """Touch .submitted marker."""
         d = self.assignment_path(username, assignment).parent
         d.mkdir(parents=True, exist_ok=True)
-        (d / ".submitted").touch()
+        safe_files.touch(d / ".submitted")
 
     # -- visibility --
     #
@@ -215,8 +216,7 @@ class StorageManager:
             ):
                 continue
             target = dest / f.name
-            if not target.exists():
-                shutil.copy2(f, target)
+            if safe_files.create_bytes(target, f.read_bytes()):
                 copied.append(f.name)
         return copied
 
@@ -236,7 +236,7 @@ class StorageManager:
         while archive.exists():
             archive = nb.with_suffix(f".bak.{ts}-{n}.py")
             n += 1
-        shutil.move(str(nb), str(archive))
+        os.replace(nb, archive)  # (shutil.move would go into a linked directory)
 
         # Remove markers
         for marker in (".uploaded", ".exported"):
@@ -246,12 +246,33 @@ class StorageManager:
         # Copy from release if available
         release = self.release_path(assignment)
         if release is not None:
-            shutil.copy2(str(release), str(nb))
+            safe_files.write_bytes(nb, release.read_bytes())
             self.copy_support_files(username, assignment)
             self.mark_uploaded(username, assignment)
             self.mark_fetched(username, assignment)
 
         return archive
+
+    def snapshot(self, username: str, assignment: str, dest: Path) -> Path:
+        """Copy the user's notebook and the files next to it (data, modules)
+        to *dest*, to run it there; returns the notebook's copy."""
+        nb = self.assignment_path(username, assignment)
+        copy = dest / nb.name
+        copy.write_bytes(safe_files.read_bytes(nb))
+        for f in nb.parent.iterdir():
+            if (
+                f.name.startswith(".")
+                or f.name == nb.name
+                or ".bak." in f.name
+                or f.suffix in (".html", ".zip")
+                or not safe_files.is_regular(f)
+            ):
+                continue
+            try:
+                (dest / f.name).write_bytes(safe_files.read_bytes(f))
+            except FileNotFoundError:
+                continue  # replaced or too large
+        return copy
 
     # -- listing --
 

@@ -117,7 +117,7 @@ class TestGetOrSpawn:
         for u in users:
             _create_notebook(notebooks_dir, u, "hw1")
 
-        async def slow_spawn(username, assignment, nb, port):
+        async def slow_spawn(username, assignment, nb, port, token):
             await asyncio.sleep(0.05)  # not listening yet
             return (_fake_popen(), port)
 
@@ -190,26 +190,28 @@ class TestCullIdle:
 
 class TestBwrap:
     def test_bwrap_edit_command(self, sm, notebooks_dir):
-        """When use_bubblewrap=True, command includes bwrap."""
+        """With use_bubblewrap, sessions run in bwrap, on a port the hub reaches."""
         sm.use_bubblewrap = True
         nb = _create_notebook(notebooks_dir, "alice", "hw1")
 
-        with patch("shutil.which", return_value="/usr/bin/bwrap"):
-            cmd = sm._build_command("alice", "hw1", nb, 18000)
+        with patch("mograder.hub.spawner.sandbox_problem", return_value=None):
+            cmd = sm._build_command("alice", "hw1", nb, 18000, "s3cret")
 
         assert cmd[0] == "bwrap"
-        assert "--unshare-net" in cmd
+        assert "--unshare-pid" in cmd
         assert "--die-with-parent" in cmd
+        assert "--unshare-net" not in cmd  # the hub connects over localhost
+        assert cmd[cmd.index("--token-password") + 1] == "s3cret"
 
-    def test_bwrap_fallback(self, sm, notebooks_dir):
-        """bwrap not on PATH → no bwrap in command."""
+    def test_refuses_to_run_without_sandbox(self, sm, notebooks_dir):
+        """Sandbox on but unavailable → no session, not an unprotected one."""
+        from mograder.hub.spawner import HubBusy
+
         sm.use_bubblewrap = True
         nb = _create_notebook(notebooks_dir, "alice", "hw1")
 
-        with patch("shutil.which", return_value=None):
-            cmd = sm._build_command("alice", "hw1", nb, 18000)
-
-        assert cmd[0] != "bwrap"
+        with patch("shutil.which", return_value=None), pytest.raises(HubBusy):
+            sm._build_command("alice", "hw1", nb, 18000)
 
 
 class TestEnv:
