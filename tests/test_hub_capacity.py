@@ -66,7 +66,7 @@ class TestAdmission:
         sm = SessionManager(notebooks_dir=tmp_path, min_free_mb=2048)
         _notebook(tmp_path, "alice", "hw1")
 
-        async def fake_spawn(username, assignment, nb, port):
+        async def fake_spawn(username, assignment, nb, port, token):
             from unittest.mock import MagicMock
 
             proc = MagicMock()
@@ -85,7 +85,7 @@ class TestAdmission:
         sm = SessionManager(notebooks_dir=tmp_path, min_free_mb=2048)
         _notebook(tmp_path, "alice", "hw1")
 
-        async def fake_spawn(username, assignment, nb, port):
+        async def fake_spawn(username, assignment, nb, port, token):
             from unittest.mock import MagicMock
 
             proc = MagicMock()

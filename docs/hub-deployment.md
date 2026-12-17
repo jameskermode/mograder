@@ -21,7 +21,7 @@ warm the uv cache.
 - Python 3.11+
 - `uv` package manager
 - `marimo` installed
-- `bubblewrap` (`bwrap`) — recommended for sandboxing
+- `bubblewrap` (`bwrap`) 0.8+ for [isolating student code](#isolation-of-student-code)
 
 ## Secret Generation
 
@@ -123,19 +123,69 @@ mount /dev/xvdf /srv/mograder/hub-notebooks
 echo '/dev/xvdf /srv/mograder/hub-notebooks ext4 defaults 0 2' >> /etc/fstab
 ```
 
-## Bubblewrap
+## Isolation of student code
 
-When `[security] use_bubblewrap = true` is set in `mograder.toml`, each marimo
-edit session runs inside a bubblewrap sandbox:
+Notebooks run on the hub's machine as the hub's own system user. Without a
+sandbox, code in a notebook can read and change anything the hub can: other
+students' work, releases, the release schedule and the hub's secret (and so act
+as an instructor). **Turn the sandbox on for any hub with real students:**
 
-- Read-only root filesystem
-- Writable student directory only
-- Network isolation (`--unshare-net`)
-- Shared uv cache (read-only)
+```toml
+[security]
+use_bubblewrap = true
+```
 
-**Residual risk**: Without bubblewrap, students can read/write arbitrary files
-on the host as the service user. Bubblewrap mitigates this but is not a
-complete container solution.
+Each edit session, and each validation run, then runs in
+[bubblewrap](https://github.com/containers/bubblewrap) (0.8 or later), with:
+
+- the student's own folder for that notebook, the only place it can write
+  (apart from an empty `/tmp` and home directory)
+- the notebook's pre-built Python environment, read-only. Packages cannot be
+  installed into it from a session: add them to the notebook's dependencies and
+  republish
+- an empty course directory: no releases, other students' folders or hub files
+- its own process list
+- the network, which is shared
+
+Lecture and demo `run` sessions are not sandboxed: they run only the published
+code, which visitors cannot edit.
+
+If the sandbox is on but does not work, the hub refuses to start notebooks
+rather than run them unprotected. `mograder hub check` reports whether it works.
+
+**Ubuntu 23.10 and later** block the user namespaces bubblewrap needs
+(`setting up uid map: Permission denied`). Allow them for bubblewrap only, with
+`/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+```bash
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+Independently of the sandbox:
+
+- Sessions do not inherit the hub's `MOGRADER_*` settings or any environment
+  variable that looks like a secret.
+- Each session requires a token known only to the hub, so one notebook cannot
+  connect to another's port.
+- The user header (`X-Remote-User`) is not believed just because it comes from
+  localhost. The proxy or tunnel must run as a **different system user** from
+  the hub, which the hub checks for each connection (Linux only; `--dev`
+  accepts any). A request from a notebook, or from a proxy running as the hub's
+  own user, is refused with 403.
+- The hub does not follow links in students' folders.
+
+**Residual risk**: notebooks share the kernel and the network with the hub, so
+this is not equivalent to a separate machine per student.
 
 ## Access Control (User Allowlist)
 

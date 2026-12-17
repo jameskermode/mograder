@@ -93,7 +93,7 @@ This provides:
 - **Network namespace** — no outbound network access
 - **Bind-mounted working directory** — only the notebook's temp dir is writable
 
-If `bwrap` is not found on `PATH`, a warning is logged and execution proceeds without sandboxing.
+If `bwrap` is not found on `PATH`, a warning is logged and execution proceeds without sandboxing. (The hub is stricter: see [Isolation of student code](hub-deployment.md#isolation-of-student-code).)
 
 **Install bubblewrap**: `sudo dnf install bubblewrap` (RHEL/Fedora) or `sudo apt install bubblewrap` (Debian/Ubuntu).
 

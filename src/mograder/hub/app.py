@@ -6,19 +6,25 @@ import asyncio
 import json
 import logging
 import os
-import shutil
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
-from mograder.hub.auth import ALLOWED_USERS_FILE, RemoteUserMiddleware
+from mograder.hub import safe_files
+from mograder.hub.auth import (
+    ALLOWED_USERS_FILE,
+    RemoteUserMiddleware,
+    set_internal_secret,
+)
 from mograder.hub.proxy import create_proxy_router
 from mograder.core import view_as
 from mograder.core.view_as import as_of_timestamp
 from mograder.hub.spawner import HubBusy, SessionManager
+from mograder.hub.sandbox import clean_env
 from mograder.hub.storage import StorageManager
 from mograder.grading.runner import run_notebook
 from mograder.grading.safety import check_safety
@@ -37,7 +43,7 @@ def create_hub_app(
     session_ttl: int = 3600,
     trusted_header: str = "X-Remote-User",
     trusted_proxies: set[str] | None = None,
-    use_bubblewrap: bool = False,
+    use_bubblewrap: bool | None = None,
     uv_cache_dir: str = "",
     session_threads: int = 0,
     min_free_mb: int = 0,
@@ -69,6 +75,15 @@ def create_hub_app(
             "MOGRADER_HUB_SECRET must be set (or use --dev for ephemeral secret)"
         )
 
+    if use_bubblewrap is None:
+        use_bubblewrap = config.use_bubblewrap
+    if not use_bubblewrap and not dev:
+        log.warning(
+            "Notebooks run without a sandbox: student code can read and change the "
+            "hub's files. Set [security] use_bubblewrap = true (see the docs)."
+        )
+    set_internal_secret(secret)
+
     storage = StorageManager(notebooks_dir=nb_dir, release_dir=rel_dir)
     session_mgr = SessionManager(
         notebooks_dir=nb_dir,
@@ -97,13 +112,11 @@ def create_hub_app(
     app.state.session_mgr = session_mgr
     app.state.storage = storage
 
-    # Auth middleware — always trust localhost for internal API calls
-    _proxies = trusted_proxies or set()
-    _proxies.add("127.0.0.1")
+    # Auth middleware. Localhost is not trusted as such: notebooks run here too
     app.add_middleware(
         RemoteUserMiddleware,
         secret=secret,
-        trusted_proxies=_proxies,
+        trusted_proxies=trusted_proxies,
         trusted_header=trusted_header,
         dev=dev,
         allowed_users_file=course_dir / ALLOWED_USERS_FILE,
@@ -250,11 +263,11 @@ def create_hub_app(
         if nb.exists():
             ts = time.strftime("%Y%m%dT%H%M%S")
             archive = nb.with_suffix(f".bak.{ts}.py")
-            shutil.move(str(nb), str(archive))
+            os.replace(nb, archive)
 
         # Write new file
         storage.ensure_dir(username, assignment)
-        nb.write_text(content, encoding="utf-8")
+        safe_files.write_text(nb, content)
         storage.mark_uploaded(username, assignment)
 
         # Kill running session if any
@@ -269,16 +282,43 @@ def create_hub_app(
     async def export(request: Request, username: str, assignment: str):
         _check_owner(request, username)
         nb = storage.assignment_path(username, assignment)
-        if not nb.exists():
+        try:
+            content = safe_files.read_bytes(nb)
+        except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Notebook not found")
         storage.mark_exported(username, assignment)
-        return FileResponse(
-            nb,
-            filename=f"{assignment}.py",
+        return Response(
+            content,
             media_type="text/x-python",
+            headers={"content-disposition": f'attachment; filename="{assignment}.py"'},
         )
 
     # -- Validate --
+
+    def _run_validation(username: str, assignment: str):
+        """Run a copy of the user's notebook, isolated as its edit session is.
+
+        Returns the result and the HTML report (None if there is none).
+        """
+        with tempfile.TemporaryDirectory(prefix="mograder_validate_") as tmp:
+            work, out = Path(tmp) / "work", Path(tmp) / "out"
+            work.mkdir()
+            out.mkdir()
+            nb = storage.snapshot(username, assignment, work)
+            result = run_notebook(
+                nb,
+                timeout=120,
+                html_dir=out,
+                sandbox_dir=session_mgr._get_sandbox_dir(assignment),
+                rlimit_as=0,
+                rlimit_nproc=0,
+                env=clean_env(),
+                wrap=lambda cmd, cwd, outputs: session_mgr.sandboxed(
+                    cmd, cwd, assignment, writable=outputs
+                ),
+            )
+            html = result.html_path
+            return result, html.read_bytes() if html else None
 
     @app.post("/validate/{username}/{assignment}")
     async def validate(request: Request, username: str, assignment: str):
@@ -293,7 +333,7 @@ def create_hub_app(
         try:
             from mograder.grading.integrity import validate_cell_hashes
 
-            text = nb.read_text(encoding="utf-8")
+            text = safe_files.read_text(nb)
             hash_warnings = validate_cell_hashes(text)
             warnings = [str(w) for w in hash_warnings]
 
@@ -306,16 +346,18 @@ def create_hub_app(
                 release_text = release.read_text(encoding="utf-8")
                 result = check_integrity(release_text, text)
                 if result.fixed_source != text:
-                    nb.write_text(result.fixed_source, encoding="utf-8")
+                    safe_files.write_text(nb, result.fixed_source)
                 integrity_level = "source"
         except Exception as e:
             warnings.append(f"Integrity check error: {e}")
 
         # Run notebook
         try:
-            nb_result = await asyncio.to_thread(
-                run_notebook, nb, timeout=120, html_dir=nb.parent
+            nb_result, report = await asyncio.to_thread(
+                _run_validation, username, assignment
             )
+            if report is not None:
+                safe_files.write_bytes(nb.with_suffix(".html"), report)
             checks = [
                 {
                     "label": c.label,
@@ -324,9 +366,7 @@ def create_hub_app(
                 }
                 for c in nb_result.checks
             ]
-            html_available = (
-                nb_result.html_path is not None and nb_result.html_path.exists()
-            )
+            html_available = report is not None
             return {
                 "checks": checks,
                 "cell_errors": nb_result.cell_errors,
@@ -348,10 +388,10 @@ def create_hub_app(
     async def submit(request: Request, username: str, assignment: str):
         _check_owner(request, username)
         nb = storage.assignment_path(username, assignment)
-        if not nb.exists():
+        try:
+            text = safe_files.read_text(nb)
+        except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Notebook not found")
-
-        text = nb.read_text(encoding="utf-8")
 
         # Reinject tampered check/marks cells for the permanent submission
         # (leaves the student's hub-notebooks copy untouched).
@@ -399,9 +439,10 @@ def create_hub_app(
     async def validate_report(request: Request, username: str, assignment: str):
         _check_owner(request, username)
         html = storage.assignment_path(username, assignment).with_suffix(".html")
-        if not html.exists():
+        try:
+            return Response(safe_files.read_bytes(html), media_type="text/html")
+        except FileNotFoundError:
             raise HTTPException(status_code=404, detail="No validation report")
-        return FileResponse(html, media_type="text/html")
 
     # -- Reset --
 

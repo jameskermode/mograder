@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 import re
-import shutil
+import secrets
 import socket
 import subprocess
 import sys
@@ -15,7 +15,9 @@ from pathlib import Path
 
 from mograder.core.edit_sessions import _kill_tree
 from mograder.hub.memory import MemoryLedger, children_map, tree_mb
+from mograder.hub import safe_files
 from mograder.hub.models import MarimoSession
+from mograder.hub.sandbox import clean_env, sandbox_command, sandbox_problem
 
 log = logging.getLogger("mograder.hub")
 
@@ -31,6 +33,10 @@ def _uv_env() -> dict[str, str]:
 
 class HubBusy(RuntimeError):
     """Not enough free memory to start another session (admission control)."""
+
+
+class SandboxUnavailable(HubBusy):
+    """The sandbox is required (use_bubblewrap) but does not work here."""
 
 
 BUSY_MESSAGE = (
@@ -158,6 +164,9 @@ class SessionManager:
         self.session_ttl = session_ttl
         self.base_port = base_port
         self.use_bubblewrap = use_bubblewrap
+        self.course_dir = Path(course_dir).resolve() if course_dir else None
+        # why the sandbox does not work (None: it does; False: not tried yet)
+        self._sandbox_problem: str | None | bool = False
         self.uv_cache_dir = uv_cache_dir
         self.spawn_timeout = spawn_timeout
         self.release_dir = Path(release_dir).resolve() if release_dir else None
@@ -283,9 +292,15 @@ class SessionManager:
         import tomllib
 
         cfg = config_home / "marimo" / "marimo.toml"
-        text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+        # the student's code can write here: do not follow links out of it (no
+        # session of this folder is running yet, so nothing changes under us)
+        if config_home.is_symlink() or cfg.parent.is_symlink() or cfg.is_symlink():
+            return
         try:
+            text = safe_files.read_text(cfg) if cfg.exists() else ""
             data = tomllib.loads(text)
+        except (FileNotFoundError, UnicodeDecodeError):
+            return
         except tomllib.TOMLDecodeError:
             return  # leave a file we cannot parse alone
         runtime = data.get("runtime", {})
@@ -303,7 +318,7 @@ class SessionManager:
             text = text.rstrip() + ("\n\n" if text.strip() else "")
             text += "[runtime]\nauto_instantiate = true\n"
         cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text(text, encoding="utf-8")
+        safe_files.write_text(cfg, text)
 
     def _build_env(self, username: str, notebook_path: Path) -> dict[str, str]:
         """Build environment for student marimo process."""
@@ -326,6 +341,7 @@ class SessionManager:
         assignment: str,
         notebook_path: Path,
         port: int,
+        token: str = "",
     ) -> list[str]:
         """Build the marimo edit command, optionally wrapped in bwrap."""
         from mograder.grading.runner import _venv_python
@@ -351,57 +367,42 @@ class SessionManager:
             str(port),
             "--base-url",
             base_url,
-            "--no-token",
+            *(["--token-password", token] if token else ["--no-token"]),
             str(notebook_path),
         ]
 
-        if self.use_bubblewrap:
-            return self._wrap_with_bwrap(
-                cmd, notebook_path.parent, sandbox_dir=sandbox_dir
-            )
+        return self.sandboxed(cmd, notebook_path.parent, assignment)
 
-        return cmd
-
-    def _wrap_with_bwrap(
-        self, cmd: list[str], cwd: Path, sandbox_dir: Path | None = None
+    def sandboxed(
+        self,
+        cmd: list[str],
+        cwd: Path,
+        assignment: str,
+        writable: list[Path] = (),
     ) -> list[str]:
-        """Wrap command in bubblewrap for isolation."""
-        if shutil.which("bwrap") is None:
-            log.warning(
-                "use_bubblewrap=True but bwrap not found on PATH; "
-                "running without sandbox"
-            )
+        """*cmd* (student code for *assignment*) isolated from the hub, if the
+        sandbox is on; refuses to run it unprotected if the sandbox is broken."""
+        if not self.use_bubblewrap:
             return cmd
-
-        args = [
-            "bwrap",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--tmpfs",
-            "/home",
-            "--bind",
-            str(cwd),
-            str(cwd),
-        ]
-        if self.uv_cache_dir:
-            cache = str(Path(self.uv_cache_dir).resolve())
-            args.extend(["--ro-bind", cache, cache])
-        if sandbox_dir:
-            # Mount the shared venv read-only so students can't tamper
-            venv = str(sandbox_dir.resolve())
-            args.extend(["--ro-bind", venv, venv])
-            # Also mount ~/.local for uv-managed Python symlinks
-            dot_local = str(Path.home() / ".local")
-            if Path(dot_local).is_dir():
-                args.extend(["--ro-bind", dot_local, dot_local])
-        args.extend(["--unshare-net", "--die-with-parent", "--"])
-        args.extend(cmd)
-        return args
+        if self._sandbox_problem is False:
+            self._sandbox_problem = sandbox_problem()
+        if self._sandbox_problem:
+            log.error("bubblewrap sandbox unavailable: %s", self._sandbox_problem)
+            raise SandboxUnavailable(
+                "Notebooks cannot be started safely on this server at the moment. "
+                "Please tell your instructor."
+            )
+        hide = [d for d in (self.course_dir, self.notebooks_dir, self.release_dir) if d]
+        env_dir = self._get_sandbox_dir(assignment)
+        # not the release folder itself: it may hold workshop answer keys
+        read_only = [env_dir] if env_dir else []
+        if env_dir is None:
+            # no pre-built environment: uv builds one in the sandbox's /tmp
+            # (the shared cache is read-only there)
+            cmd = ["env", "UV_CACHE_DIR=/tmp/uv-cache", *cmd]
+        return sandbox_command(
+            cmd, cwd, hide=hide, read_only=read_only, writable=writable
+        )
 
     def _build_run_command(
         self,
@@ -410,6 +411,7 @@ class SessionManager:
         notebook_path: Path,
         port: int,
         include_code: bool = True,
+        token: str = "",
     ) -> list[str]:
         """Build a ``marimo run`` command for a lecture (``--include-code``)
         or a demo (code hidden)."""
@@ -437,21 +439,26 @@ class SessionManager:
             str(port),
             "--base-url",
             base_url,
-            "--no-token",
+            *(["--token-password", token] if token else ["--no-token"]),
             str(notebook_path),
         ]
         return cmd
 
     async def _spawn_process(
-        self, username: str, assignment: str, notebook_path: Path, port: int
+        self,
+        username: str,
+        assignment: str,
+        notebook_path: Path,
+        port: int,
+        token: str = "",
     ) -> tuple:
         """Spawn the marimo process. Returns (process, port).
 
         This is the method mocked in tests.
         """
-        cmd = self._build_command(username, assignment, notebook_path, port)
+        cmd = self._build_command(username, assignment, notebook_path, port, token)
         extra_env = self._build_env(username, notebook_path)
-        env = {**os.environ, **extra_env}
+        env = {**clean_env(), **extra_env}
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -503,21 +510,23 @@ class SessionManager:
 
             # Verify notebook exists
             nb = self._notebook_path(username, assignment)
-            if not nb.is_file():
+            if not safe_files.is_regular(nb):
                 raise FileNotFoundError(f"Notebook not found: {nb}")
 
             self._check_capacity(assignment)
             self._starting.append(assignment)
             port = self._allocate_port()
             try:
+                token = secrets.token_urlsafe(32)
                 proc, actual_port = await self._spawn_process(
-                    username, assignment, nb, port
+                    username, assignment, nb, port, token
                 )
 
                 session = MarimoSession(
                     username=username,
                     assignment=assignment,
                     port=actual_port,
+                    token=token,
                     process=proc,
                     notebook_path=str(nb),
                     last_seen=time.time(),
@@ -562,10 +571,11 @@ class SessionManager:
             self._starting.append(lecture)
             port = self._allocate_port()
             try:
+                token = secrets.token_urlsafe(32)
                 cmd = self._build_run_command(
-                    username, lecture, nb, port, include_code=include_code
+                    username, lecture, nb, port, include_code, token
                 )
-                env = {**os.environ, **thread_env(self.session_threads)}
+                env = {**clean_env(), **thread_env(self.session_threads)}
                 uv_bin = Path.home() / ".local" / "bin"
                 if uv_bin.is_dir():
                     env["PATH"] = f"{uv_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}"
@@ -603,6 +613,7 @@ class SessionManager:
                     username=username,
                     assignment=lecture,
                     port=port,
+                    token=token,
                     process=proc,
                     notebook_path=str(nb),
                     last_seen=time.time(),

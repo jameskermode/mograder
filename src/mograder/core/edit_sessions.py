@@ -526,8 +526,11 @@ def _filter_response_headers(headers) -> dict[str, str]:
     return {k: v for k, v in headers.items() if k.lower() not in _HOP_BY_HOP}
 
 
-async def proxy_http_request(client, request, target_url: str):
-    """Forward *request* to *target_url* via *client*, filtering hop-by-hop headers."""
+async def proxy_http_request(client, request, target_url: str, headers=None):
+    """Forward *request* to *target_url* via *client*, filtering hop-by-hop headers.
+
+    *headers* replaces the request's own headers (e.g. with credentials removed).
+    """
     from starlette.responses import Response
 
     body = await request.body()
@@ -535,7 +538,9 @@ async def proxy_http_request(client, request, target_url: str):
     resp = await client.request(
         method=request.method,
         url=target_url,
-        headers=_fix_conditional_headers(_filter_headers(request.headers), path),
+        headers=_fix_conditional_headers(
+            _filter_headers(request.headers if headers is None else headers), path
+        ),
         content=body,
         timeout=60,
     )
@@ -552,10 +557,11 @@ async def proxy_http_request(client, request, target_url: str):
     return Response(content=content, status_code=resp.status_code, headers=headers)
 
 
-async def proxy_ws_relay(websocket, target_url: str) -> None:
+async def proxy_ws_relay(websocket, target_url: str, headers=None) -> None:
     """Relay WebSocket frames between *websocket* and upstream *target_url*.
 
-    Caller must have already called ``await websocket.accept()``.
+    Caller must have already called ``await websocket.accept()``. *headers* are
+    sent upstream (the browser's are not).
 
     No message size limit: marimo sends some large messages, e.g. a widget's
     whole state (a molecule viewer with a 100-frame trajectory is ~3 MB),
@@ -566,7 +572,9 @@ async def proxy_ws_relay(websocket, target_url: str) -> None:
     try:
         import websockets
 
-        async with websockets.connect(target_url, max_size=None) as upstream:
+        async with websockets.connect(
+            target_url, max_size=None, additional_headers=headers
+        ) as upstream:
 
             async def client_to_upstream() -> None:
                 while True:

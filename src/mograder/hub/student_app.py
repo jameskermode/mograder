@@ -339,8 +339,10 @@ def _(
 
     import httpx as _httpx
 
+    from mograder.hub.auth import internal_headers as _internal_headers
+
     _hub_base = f"http://127.0.0.1:{CONFIG.hub_port}"
-    _hub_headers = {"X-Remote-User": HUB_USER}
+    _hub_headers = _internal_headers(HUB_USER)
 
     try:
         _resp = _httpx.get(
@@ -714,8 +716,10 @@ def _(
 
         import httpx as _httpx
 
+        from mograder.hub.auth import internal_headers as _internal_headers
+
         _client = _httpx.Client(base_url=f"http://127.0.0.1:{CONFIG.hub_port}")
-        _hub_headers = {"X-Remote-User": HUB_USER}
+        _hub_headers = _internal_headers(HUB_USER)
 
         if _act == "hub_validate":
             _name = pending["assignment"]
