@@ -161,6 +161,38 @@ def test_multiple_tampered():
     assert "Q2" in result.tampered_checks
 
 
+def _two_checks(first='check("Q1: Table", [(True, "a")])'):
+    return _notebook(
+        _cell(first),
+        _cell('check("Q1: Plot", [(True, "b")])'),
+    )
+
+
+def test_two_checks_for_one_question_not_flagged():
+    result = check_integrity(_two_checks(), _two_checks())
+    assert result.tampered_checks == []
+    assert "Q1: Table" in result.fixed_source
+    assert "Q1: Plot" in result.fixed_source
+
+
+def test_two_checks_one_modified():
+    """The modified one gets its own source version back, not the other's."""
+    bad = _two_checks('check("Q1: Table", [(True, "cheat")])')
+    result = check_integrity(_two_checks(), bad)
+    assert result.tampered_checks == ["Q1"]
+    assert "cheat" not in result.fixed_source
+    assert result.fixed_source.count("Q1: Table") == 1
+    assert result.fixed_source.count("Q1: Plot") == 1
+
+
+def test_two_checks_one_deleted():
+    one = _notebook(_cell('check("Q1: Plot", [(True, "b")])'))
+    result = check_integrity(_two_checks(), one)
+    assert result.tampered_checks == ["Q1"]
+    assert result.fixed_source.count("Q1: Table") == 1
+    assert result.fixed_source.count("Q1: Plot") == 1
+
+
 def test_no_marks_cell():
     """Holistic notebook (no marks) → only checks compared."""
     submitted = SOURCE_HOLISTIC.replace('(True, "ok")', '(True, "hacked")', 1)

@@ -229,13 +229,14 @@ def check_integrity(source_text: str, submitted_text: str) -> IntegrityResult:
     """Compare check/marks cells between source and submitted notebooks.
 
     Detects cells where the student has modified check() calls or the marks
-    definition, reinjects the source versions, and returns the result.
+    definition, reinjects the source versions, and returns the result. A
+    question may have several check cells.
     """
     source_ir = MarimoConvert.from_py(source_text).to_ir()
     submitted_ir = MarimoConvert.from_py(submitted_text).to_ir()
 
     # Build source lookup
-    source_checks: dict[str, str] = {}  # question_key → cell code
+    source_checks: dict[str, list] = {}  # question_key → its check cells
     source_marks_code: str | None = None
     for cell in source_ir.cells:
         if _is_marks_cell(cell.code):
@@ -243,15 +244,28 @@ def check_integrity(source_text: str, submitted_text: str) -> IntegrityResult:
         elif _is_check_cell(cell.code):
             key = _extract_check_key(cell.code)
             if key:
-                source_checks[key] = cell.code
+                source_checks.setdefault(key, []).append(cell)
+
+    # Pair off the unmodified check cells; what is left in *unmatched* was
+    # modified or deleted
+    unmatched = {key: list(cells) for key, cells in source_checks.items()}
+    intact: set[int] = set()
+    for i, cell in enumerate(submitted_ir.cells):
+        if _is_marks_cell(cell.code) or not _is_check_cell(cell.code):
+            continue
+        left = unmatched.get(_extract_check_key(cell.code) or "", [])
+        for j, src_cell in enumerate(left):
+            if src_cell.code == cell.code:
+                del left[j]
+                intact.add(i)
+                break
 
     # Walk submitted cells, compare and fix
     tampered_checks: list[str] = []
     tampered_marks = False
-    seen_check_keys: set[str] = set()
     new_cells = []
 
-    for cell in submitted_ir.cells:
+    for i, cell in enumerate(submitted_ir.cells):
         if _is_marks_cell(cell.code):
             if source_marks_code is not None and cell.code != source_marks_code:
                 tampered_marks = True
@@ -259,31 +273,22 @@ def check_integrity(source_text: str, submitted_text: str) -> IntegrityResult:
             new_cells.append(cell)
         elif _is_check_cell(cell.code):
             key = _extract_check_key(cell.code)
-            if key and key in source_checks:
-                seen_check_keys.add(key)
-                if cell.code != source_checks[key]:
+            if key in source_checks and i not in intact:
+                if key not in tampered_checks:
                     tampered_checks.append(key)
-                    cell = dataclasses.replace(cell, code=source_checks[key])
+                if not unmatched[key]:
+                    continue  # an altered extra copy of a check
+                cell = dataclasses.replace(cell, code=unmatched[key].pop(0).code)
             new_cells.append(cell)
         else:
             new_cells.append(cell)
 
-    # Detect deleted check cells: source checks not found in submitted
-    missing_keys = set(source_checks) - seen_check_keys
-    for key in sorted(missing_keys):
-        tampered_checks.append(key)
-        # Find the source cell and append before the last cell (if __name__)
-        for src_cell in source_ir.cells:
-            if (
-                _is_check_cell(src_cell.code)
-                and _extract_check_key(src_cell.code) == key
-            ):
-                # Insert before last cell
-                if new_cells:
-                    new_cells.insert(len(new_cells) - 1, src_cell)
-                else:
-                    new_cells.append(src_cell)
-                break
+    # Deleted check cells: put them back before the last cell (if __name__)
+    for key in sorted(unmatched):
+        for src_cell in unmatched[key]:
+            if key not in tampered_checks:
+                tampered_checks.append(key)
+            new_cells.insert(max(len(new_cells) - 1, 0), src_cell)
 
     # Reassemble
     new_ir = NotebookSerializationV1(
