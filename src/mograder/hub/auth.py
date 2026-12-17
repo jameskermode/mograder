@@ -178,9 +178,10 @@ class RemoteUserMiddleware:
     """ASGI middleware for hub authentication.
 
     Auth chain:
-    1. Session cookie
-    2. X-Remote-User from a trusted proxy: a trusted IP, or on localhost a
+    1. X-Remote-User from a trusted proxy: a trusted IP, or on localhost a
        process of another system user (see ``local_proxy_peer``)
+    2. Session cookie, unless the request names a different user: on a shared
+       computer the browser may still hold the previous person's cookie
     3. Authorization: Bearer token
     4. Dev mode fallback
     5. 403
@@ -223,20 +224,24 @@ class RemoteUserMiddleware:
         username = None
         set_cookie = False
 
-        # 1. Check session cookie
+        header_user = _get_header(scope, self.trusted_header)
         cookie_val = _parse_cookie(scope, COOKIE_NAME)
-        if cookie_val:
-            username = verify_session_cookie(self.secret, cookie_val)
+        cookie_user = (
+            verify_session_cookie(self.secret, cookie_val) if cookie_val else None
+        )
 
-        # 2. Check trusted proxy header
-        if username is None and (
+        # 1. Check trusted proxy header: who is signed in now
+        if header_user and (
             client_ip in self.trusted_proxies
             or (client_ip == "127.0.0.1" and local_proxy_peer(scope))
         ):
-            header_user = _get_header(scope, self.trusted_header)
-            if header_user:
-                username = header_user
-                set_cookie = True
+            username = header_user
+            set_cookie = cookie_user != header_user
+
+        # 2. Check session cookie. A header that names someone else rules it
+        # out even from an untrusted peer: that can only refuse access
+        if username is None and cookie_user and header_user in (None, "", cookie_user):
+            username = cookie_user
 
         # 3. Check Bearer token
         if username is None:
@@ -247,7 +252,6 @@ class RemoteUserMiddleware:
 
         # 4. Dev mode fallback
         if username is None and self.dev:
-            header_user = _get_header(scope, self.trusted_header)
             if header_user:
                 username = header_user
                 set_cookie = True

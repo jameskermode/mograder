@@ -129,6 +129,39 @@ class TestMiddleware:
         assert resp["status"] == 200
         assert b"user=bob" in resp["body"]
 
+    @staticmethod
+    def _request(cookie_user, header_user, ip):
+        cookie = make_session_cookie(SECRET, cookie_user)
+        return asyncio.run(
+            _call_middleware(
+                _make_middleware(),
+                headers=[
+                    (b"cookie", f"mograder_session={cookie}".encode()),
+                    (b"x-remote-user", header_user.encode()),
+                ],
+                client=(ip, 9999),
+            )
+        )
+
+    def test_signed_in_user_beats_previous_users_cookie(self):
+        """Shared computer: the cookie left by alice must not let bob in as her."""
+        resp = self._request("alice", "bob", "10.0.0.1")
+        assert resp["status"] == 200
+        assert b"user=bob" in resp["body"]
+        new = resp["headers"][b"set-cookie"].decode().split(";")[0].split("=", 1)[1]
+        assert verify_session_cookie(SECRET, new) == "bob"
+
+    def test_matching_cookie_not_reissued(self):
+        resp = self._request("alice", "alice", "10.0.0.1")
+        assert b"user=alice" in resp["body"]
+        assert b"set-cookie" not in resp["headers"]
+
+    def test_untrusted_header_never_grants_but_rules_out_cookie(self):
+        """From an untrusted peer the header can refuse a cookie, not log in."""
+        assert self._request("alice", "bob", "192.168.1.1")["status"] == 403
+        resp = self._request("alice", "alice", "192.168.1.1")
+        assert b"user=alice" in resp["body"]
+
     def test_unknown_ip_403(self):
         """No cookie, untrusted IP → 403."""
         mw = _make_middleware()
