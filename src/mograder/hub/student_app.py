@@ -52,6 +52,8 @@ def _():
     HUB_IS_INSTRUCTOR = bool(
         _hub_user_attr("is_instructor", _is_token_instructor(HUB_USER))
     )
+    # Reviewers (e.g. TAs) see unreleased items but have no other extra rights
+    HUB_IS_REVIEWER = bool(_hub_user_attr("is_reviewer", False))
     HUB_REAL_INSTRUCTOR = bool(_hub_user_attr("real_is_instructor", HUB_IS_INSTRUCTOR))
     HUB_VIEW_AS = _hub_user_attr("view_as", "") or ""
     HUB_AS_OF = _hub_user_attr("as_of", None)
@@ -90,6 +92,7 @@ def _():
         HUB_AS_OF,
         HUB_AS_OF_TS,
         HUB_IS_INSTRUCTOR,
+        HUB_IS_REVIEWER,
         HUB_REAL_INSTRUCTOR,
         HUB_USER,
         HUB_VIEW_AS,
@@ -139,6 +142,7 @@ def _(
     CONFIG,
     HUB_AS_OF_TS,
     HUB_IS_INSTRUCTOR,
+    HUB_IS_REVIEWER,
     HUB_USER,
     brand_logo_html,
     version_html,
@@ -157,12 +161,12 @@ def _(
     from mograder.hub.storage import StorageManager as _StorageManager
 
     hub_storage = _StorageManager(COURSE_DIR / CONFIG.hub_notebooks_dir, _rel_dir)
-    _instructor = HUB_IS_INSTRUCTOR
+    _sees_all = HUB_IS_INSTRUCTOR or HUB_IS_REVIEWER
 
     def hub_item_open(name, started=False):
         """Scheduled visibility: students don't see hidden or not-yet-open
         items, except an assignment they already have a copy of."""
-        if _instructor or started:
+        if _sees_all or started:
             return True
         return hub_storage.visibility(name, now=HUB_AS_OF_TS)[0]
 
@@ -186,7 +190,7 @@ def _(
             # Scheduled visibility: students do not see hidden or not-yet-open
             # items (an assignment they already have a copy of stays listed)
             _open, _ = _storage.visibility(d.name, now=HUB_AS_OF_TS)
-            if not _open and not _instructor:
+            if not _open and not _sees_all:
                 try:
                     _started = _storage.assignment_path(HUB_USER, d.name).exists()
                 except ValueError:
@@ -229,7 +233,14 @@ def _(mo):
 
 
 @app.cell
-def _(HUB_AS_OF, HUB_REAL_INSTRUCTOR, HUB_VIEW_AS, mo, view_as_date):
+def _(
+    HUB_AS_OF,
+    HUB_IS_REVIEWER,
+    HUB_REAL_INSTRUCTOR,
+    HUB_VIEW_AS,
+    mo,
+    view_as_date,
+):
     import html as _html_va
     from datetime import datetime as _datetime
 
@@ -275,6 +286,11 @@ def _(HUB_AS_OF, HUB_REAL_INSTRUCTOR, HUB_VIEW_AS, mo, view_as_date):
             justify="start",
             align="center",
             gap=0.5,
+        )
+    elif HUB_IS_REVIEWER:
+        _bar = mo.md(
+            "**Reviewer**: you can see lectures and assignments that are not "
+            "yet open to students."
         )
     else:
         _bar = None

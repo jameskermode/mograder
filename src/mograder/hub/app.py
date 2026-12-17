@@ -43,6 +43,7 @@ def create_hub_app(
     min_free_mb: int = 0,
     session_mb: int = 0,
     instructors: set[str] | None = None,
+    reviewers: set[str] | None = None,
 ) -> FastAPI:
     """Create the hub FastAPI application."""
     from mograder.core.config import load_config
@@ -107,6 +108,7 @@ def create_hub_app(
         dev=dev,
         allowed_users_file=course_dir / ALLOWED_USERS_FILE,
         instructors=instructors,
+        reviewers=reviewers,
     )
 
     # Include proxy router
@@ -165,9 +167,10 @@ def create_hub_app(
     # -- Visibility (scheduled release) --
 
     def _check_visible(request: Request, name: str) -> None:
-        """404 for students if *name* is hidden or not yet open (instructors pass)."""
+        """404 for students if *name* is hidden or not yet open (instructors
+        and reviewers pass)."""
         user = request.scope.get("user", {})
-        if user.get("is_instructor"):
+        if user.get("is_instructor") or user.get("is_reviewer"):
             return
         visible, opens = storage.visibility(name, now=as_of_timestamp(user))
         if not visible:
@@ -546,12 +549,12 @@ def create_hub_app(
         if not user.get("username"):
             raise HTTPException(status_code=403, detail="Authentication required")
         username = user["username"]
-        instructor = user.get("is_instructor", False)
+        sees_all = user.get("is_instructor") or user.get("is_reviewer")
 
         def _vis(name, started=False):
             """Visibility fields for the listing, or None to leave the item out."""
             visible, opens = storage.visibility(name, now=as_of_timestamp(user))
-            if not visible and not instructor and not started:
+            if not visible and not sees_all and not started:
                 return None
             return {"visible": visible, "visible_from": opens}
 
@@ -872,11 +875,10 @@ def create_hub_app(
 # Module-level app for uvicorn entry point
 _course_dir = Path(os.environ.get("MOGRADER_COURSE_DIR", "."))
 _dev = os.environ.get("MOGRADER_HUB_DEV") == "1"
-_hub_instructors = {
-    u.strip()
-    for u in os.environ.get("MOGRADER_HUB_INSTRUCTORS", "").split(",")
-    if u.strip()
-}
+
+
+def _env_users(name: str) -> set[str]:
+    return {u.strip() for u in os.environ.get(name, "").split(",") if u.strip()}
 
 
 def _env_int(name: str, default: int) -> int:
@@ -894,7 +896,8 @@ try:
         session_threads=_env_int("MOGRADER_HUB_SESSION_THREADS", 0),
         min_free_mb=_env_int("MOGRADER_HUB_MIN_FREE_MB", 0),
         session_mb=_env_int("MOGRADER_HUB_SESSION_MB", 0),
-        instructors=_hub_instructors,
+        instructors=_env_users("MOGRADER_HUB_INSTRUCTORS"),
+        reviewers=_env_users("MOGRADER_HUB_REVIEWERS"),
     )
 except Exception:
     # Allow import to succeed even without proper config

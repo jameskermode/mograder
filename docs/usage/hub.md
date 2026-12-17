@@ -94,6 +94,7 @@ Start the hub server. Options:
 | `--session-threads` | `0` | Cap each session's numerical thread pools (OpenMP, BLAS, PyTorch; JAX only at 1) at N threads. `0` keeps library defaults (one thread per core), which oversubscribes the CPU when many students compute at once |
 | `--min-free-mb` | `0` | Admission control: refuse *new* sessions (HTTP 503, "the hub is busy") while available memory is below this many MB; existing sessions are unaffected. `0` disables |
 | `--instructors` | | Usernames (from the proxy's user header, e.g. SSO) with the instructor role: they see every item whatever its schedule, and can **view the hub as a student** (below) |
+| `--reviewers` | | Usernames with the reviewer role, e.g. teaching assistants (also `MOGRADER_HUB_REVIEWERS`): they see every item whatever its schedule, and otherwise have a student's permissions (below) |
 | `--session-mb` | `0` | Admission control: memory to assume per session for items not yet measured or calibrated (see below) |
 | `--trusted-header` | `X-Remote-User` | Trusted proxy header name |
 | `--dev` | off | Dev mode (no auth required) |
@@ -122,6 +123,15 @@ links refuse them) until **Back to instructor view**. The switch is a cookie
 (`mograder_view_as`, 8 hours) honoured only for real instructors, so it can
 only ever reduce privileges. Endpoint: `view-as?role=student[&as_of=ISO]`,
 `view-as?role=` to switch back.
+
+#### Reviewers
+
+A **reviewer** (e.g. a teaching assistant) sees and can open every published
+item before it is released to students, to prepare and give feedback. In
+everything else they are like a student: they work in their own copies, and
+cannot publish, change or read the release schedule, sync users, or open
+anyone else's sessions and files. Reviewers bypass `allowed_users.txt`. They
+see the released (student) version of an assignment, without solutions.
 
 #### Admission control and calibration
 
@@ -207,8 +217,8 @@ Publishing a lecture:
 
 ### `mograder hub visibility` and `mograder hub schedule`
 
-Control when published items become visible to students. Instructors always
-see everything. For students, a hidden or not-yet-open item is left out of the
+Control when published items become visible to students. Instructors
+and reviewers always see everything. For students, a hidden or not-yet-open item is left out of the
 hub listing, and its deep links (`/run/<lecture>`, `/edit/<assignment>`) and
 release downloads answer "Not available until …". A student who already has a
 copy of an assignment keeps access to it if the item is hidden again.

@@ -3637,6 +3637,12 @@ def wasm_edit_links(wasm_app, notebooks, output, url_template):
     "the instructor role; they can also view the hub as a student",
 )
 @click.option(
+    "--reviewers",
+    default="",
+    help="Comma-separated usernames (e.g. teaching assistants) who see every item "
+    "whatever its schedule, but otherwise have a student's permissions",
+)
+@click.option(
     "--session-mb",
     type=int,
     default=0,
@@ -3658,6 +3664,7 @@ def hub(
     min_free_mb,
     session_mb,
     instructors,
+    reviewers,
     trusted_header,
     dev,
     headless,
@@ -3691,6 +3698,7 @@ def hub(
             min_free_mb=min_free_mb,
             session_mb=session_mb,
             instructors=instructors,
+            reviewers=reviewers,
         )
 
 
@@ -3707,6 +3715,7 @@ def _start_hub_server(
     min_free_mb=0,
     session_mb=0,
     instructors="",
+    reviewers="",
 ):
     """Start the hub server via uvicorn."""
     import subprocess as sp
@@ -3732,6 +3741,7 @@ def _start_hub_server(
         ("MOGRADER_HUB_MIN_FREE_MB", min_free_mb, 0),
         ("MOGRADER_HUB_SESSION_MB", session_mb, 0),
         ("MOGRADER_HUB_INSTRUCTORS", instructors, ""),
+        ("MOGRADER_HUB_REVIEWERS", reviewers, ""),
     ):
         if value != default or var not in os.environ:
             os.environ[var] = str(value)

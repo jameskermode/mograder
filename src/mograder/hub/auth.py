@@ -132,8 +132,11 @@ class RemoteUserMiddleware:
     4. Dev mode fallback
     5. 403
 
-    If ``allowed_users_file`` exists, only listed users (and instructors)
-    may access the hub.
+    If ``allowed_users_file`` exists, only listed users (and instructors and
+    reviewers) may access the hub.
+
+    Reviewers (e.g. teaching assistants) see every item whatever its schedule,
+    and otherwise have a student's permissions.
     """
 
     def __init__(
@@ -146,10 +149,12 @@ class RemoteUserMiddleware:
         dev: bool = False,
         allowed_users_file: Path | None = None,
         instructors: set[str] | None = None,
+        reviewers: set[str] | None = None,
     ):
         self.app = app
         # SSO usernames with the instructor role (besides the token user)
         self.instructors = instructors or set()
+        self.reviewers = reviewers or set()
         self.secret = secret
         self.trusted_proxies = trusted_proxies or set()
         self.trusted_header = trusted_header.lower()
@@ -211,9 +216,11 @@ class RemoteUserMiddleware:
             return
 
         instructor = is_instructor(username) or username in self.instructors
+        # never both, so an instructor viewing as a student is only a student
+        reviewer = not instructor and username in self.reviewers
 
-        # 6. Check allowlist (instructors always pass)
-        if not instructor and self.allowed_users_file is not None:
+        # 6. Check allowlist (instructors and reviewers always pass)
+        if not instructor and not reviewer and self.allowed_users_file is not None:
             allowed = load_allowed_users(self.allowed_users_file)
             if allowed is not None and username not in allowed:
                 if scope["type"] == "http":
@@ -232,7 +239,11 @@ class RemoteUserMiddleware:
         # an instructor viewing as a student (testing visibility, optionally
         # as of a date): permissions drop to a student's until switched back
         scope["user"] = view_as.apply(
-            {"username": username, "is_instructor": instructor},
+            {
+                "username": username,
+                "is_instructor": instructor,
+                "is_reviewer": reviewer,
+            },
             view_as.read_cookie(scope.get("headers", [])),
             {"student"},
         )

@@ -172,13 +172,13 @@ mograder hub sync-users users.txt --url HUB_URL --token TOKEN
 ### How it works
 
 The hub reads `allowed_users.txt` in the course directory on every request.
-If the file exists, only listed usernames (and instructors) may access the
-hub. Non-enrolled users see a friendly HTML error page asking them to contact
+If the file exists, only listed usernames (and instructors and reviewers)
+may access the hub. Non-enrolled users see a friendly HTML error page asking them to contact
 their instructor.
 
 - **No file** → all authenticated users are allowed (backwards compatible)
-- **Empty file** → only instructors can access
-- **Instructors** always bypass the allowlist
+- **Empty file** → only instructors and reviewers can access
+- **Instructors** and **reviewers** always bypass the allowlist
 - The file is hot-reloaded — no restart needed after syncing
 
 To remove the restriction entirely, delete `allowed_users.txt` from the
