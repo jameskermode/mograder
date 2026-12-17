@@ -57,7 +57,9 @@ def _same_assignment(entry: str, name: str) -> bool:
     return entry == name or entry == name.split("-", 1)[0]
 
 
-def allocated_groups(allocation: Allocation, assignment: str, marker: str) -> set[str] | None:
+def allocated_groups(
+    allocation: Allocation, assignment: str, marker: str
+) -> set[str] | None:
     """The groups *marker* marks on *assignment*: ``None`` when there is no
     allocation at all (everything visible), else a set (possibly empty)."""
     if not allocation:

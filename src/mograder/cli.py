@@ -2342,7 +2342,11 @@ def moodle_sync_users(ctx, course_id, url, token, hub_url, hub_token, dry_run):
         click.echo(f"Updated {len(name_mapping)} student names in {_rel(db_path)}")
     _record_student_groups(
         config,
-        {p["username"]: p["groups"] for p in participants if p.get("username") and p.get("groups")},
+        {
+            p["username"]: p["groups"]
+            for p in participants
+            if p.get("username") and p.get("groups")
+        },
     )
 
     if hub_url:
