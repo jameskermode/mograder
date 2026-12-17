@@ -80,20 +80,16 @@ For stronger isolation, enable [bubblewrap](https://github.com/containers/bubble
 use_bubblewrap = true
 ```
 
-When enabled, the subprocess command is wrapped with:
+Each notebook then runs with:
 
-```
-bwrap --ro-bind / / --tmpfs /tmp --tmpfs /home --bind <cwd> <cwd> --unshare-net --die-with-parent -- <cmd>
-```
+- **Read-only file system**: only its own temporary folder is writable
+- **Nothing else of the course**: the course directory (gradebook, other submissions, solutions), home directories, `/tmp` and `/etc/mograder` are empty
+- **Its own process list**: it cannot see or inspect the grader's processes
+- **No network**, not even localhost
 
-This provides:
-- **Read-only root filesystem** — student code cannot modify system files
-- **Empty `/home`** — no access to other users' files
-- **Isolated `/tmp`** — each notebook gets its own tmpfs
-- **Network namespace** — no outbound network access
-- **Bind-mounted working directory** — only the notebook's temp dir is writable
+If bubblewrap is missing or does not work, `autograde` refuses to run. (See also [Isolation of student code](hub-deployment.md#isolation-of-student-code) on the hub.)
 
-If `bwrap` is not found on `PATH`, a warning is logged and execution proceeds without sandboxing. (The hub is stricter: see [Isolation of student code](hub-deployment.md#isolation-of-student-code).)
+With or without it, the notebook's environment leaves out mograder's own settings and anything that looks like a secret, such as the Moodle token.
 
 **Install bubblewrap**: `sudo dnf install bubblewrap` (RHEL/Fedora) or `sudo apt install bubblewrap` (Debian/Ubuntu).
 

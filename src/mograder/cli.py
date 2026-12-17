@@ -1045,6 +1045,10 @@ def autograde(
             timeout=timeout,
             sandbox_dir=shared_sandbox,
             on_check=_src_check_cb,
+            rlimit_cpu=config.rlimit_cpu,
+            rlimit_nproc=config.rlimit_nproc,
+            rlimit_nofile=config.rlimit_nofile,
+            rlimit_as=(max_memory * 1024 * 1024) if max_memory else config.rlimit_as,
         )
         if source_result.checks:
             all_labels = [c.label for c in source_result.checks]
@@ -1172,6 +1176,19 @@ def autograde(
                 err=True,
             )
 
+    from mograder.hub.sandbox import clean_env, sandbox_problem
+
+    if config.use_bubblewrap and (problem := sandbox_problem()):
+        raise click.ClickException(
+            f"[security] use_bubblewrap is on but the sandbox does not work: {problem}"
+        )
+    # the course (gradebook, submissions, solutions) and the server's settings
+    hide = [Path.cwd(), Path("/etc/mograder")]
+    hide += [nb.resolve().parent.parent for nb in notebooks]
+    if source_path:
+        hide.append(source_path.resolve().parent.parent)
+    hide = [p for p in dict.fromkeys(hide) if p != Path(p.anchor)]
+
     output_dir.mkdir(parents=True, exist_ok=True)
     _rlimit_as = (max_memory * 1024 * 1024) if max_memory else config.rlimit_as
     results = runner.run_batch(
@@ -1190,6 +1207,9 @@ def autograde(
         use_bubblewrap=config.use_bubblewrap,
         # data files etc. next to the source notebook (students submit only .py)
         support_dir=source_path.parent if source_path else None,
+        # never the server's secrets (e.g. the Moodle token), sandbox or not
+        env=clean_env(),
+        hide=hide,
     )
 
     # Mark hidden check results

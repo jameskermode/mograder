@@ -274,43 +274,33 @@ def _maybe_bwrap_cmd(
     cmd: list[str],
     cwd: Path,
     use_bwrap: bool,
-    ro_bind_extra: list[Path] | None = None,
+    read_only: list[Path] | None = None,
+    writable: list[Path] | None = None,
+    hide: list[Path] | None = None,
 ) -> list[str]:
-    """Optionally wrap *cmd* in bubblewrap for filesystem isolation.
+    """Optionally wrap *cmd* in bubblewrap (see ``mograder.hub.sandbox``).
 
-    *ro_bind_extra* paths are mounted read-only inside the sandbox
-    (e.g. the shared sandbox venv, ``~/.local/bin`` for uv).
+    The notebook sees an empty ``/tmp``, home and *hide*, except for its own
+    folder *cwd* and the *writable* files, in which it returns its results;
+    *read_only* paths (the shared venv) stay visible. It has no network.
+
+    Raises RuntimeError if bubblewrap is asked for but missing: student code
+    must not silently run without it.
     """
     if not use_bwrap:
         return cmd
     if shutil.which("bwrap") is None:
-        import logging
+        raise RuntimeError("use_bubblewrap = true but bubblewrap is not installed")
+    from mograder.hub.sandbox import sandbox_command
 
-        logging.getLogger("mograder").warning(
-            "use_bubblewrap=true but bwrap not found on PATH; running without sandbox"
-        )
-        return cmd
-    args = [
-        "bwrap",
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--tmpfs",
-        "/home",
-        "--bind",
-        str(cwd),
-        str(cwd),
-    ]
-    for extra in ro_bind_extra or []:
-        p = str(extra.resolve())
-        args.extend(["--ro-bind", p, p])
-    args.extend(["--unshare-net", "--die-with-parent", "--"])
-    args.extend(cmd)
-    return args
+    return sandbox_command(
+        cmd,
+        cwd,
+        hide=[p for p in hide or [] if p.is_dir()],
+        read_only=read_only or [],
+        writable=writable or [],
+        network=False,
+    )
 
 
 def _kill_tree(pid: int) -> None:
@@ -382,6 +372,7 @@ def run_notebook(
     support_dir: Path | None = None,
     env: dict[str, str] | None = None,
     wrap: Callable[[list[str], Path, list[Path]], list[str]] | None = None,
+    hide: list[Path] | None = None,
 ) -> NotebookResult:
     """Execute a notebook and return its check results.
 
@@ -401,7 +392,8 @@ def run_notebook(
 
     *env* replaces this process's environment as the notebook's. *wrap* turns
     the command, its working directory and the files it must be able to write
-    into the command to run (the hub's sandbox).
+    into the command to run (the hub's sandbox). *hide* lists directories that
+    are empty inside the *use_bubblewrap* sandbox.
     """
     result = NotebookResult(path=notebook_path)
 
@@ -524,7 +516,14 @@ def run_notebook(
         _dot_local = Path.home() / ".local"
         if _dot_local.is_dir():
             _bwrap_ro.append(_dot_local)
-        cmd = _maybe_bwrap_cmd(cmd, notebook_cwd, use_bubblewrap, _bwrap_ro)
+        cmd = _maybe_bwrap_cmd(
+            cmd,
+            notebook_cwd,
+            use_bubblewrap,
+            _bwrap_ro,
+            [tmp_path, sidecar_path],
+            hide,
+        )
         if wrap is not None:
             cmd = wrap(cmd, notebook_cwd, [tmp_path, sidecar_path])
 
@@ -646,6 +645,8 @@ def run_batch(
     isolate_cwd: bool = False,
     use_bubblewrap: bool = False,
     support_dir: Path | None = None,
+    env: dict[str, str] | None = None,
+    hide: list[Path] | None = None,
 ) -> list[NotebookResult]:
     """Run notebooks in parallel and return results sorted by filename."""
     results: list[NotebookResult] = []
@@ -669,6 +670,9 @@ def run_batch(
                 isolate_cwd,
                 use_bubblewrap,
                 support_dir,
+                env,
+                None,
+                hide,
             ): nb
             for nb in notebooks
         }

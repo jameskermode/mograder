@@ -674,25 +674,21 @@ def test_maybe_bwrap_cmd_ro_bind_extra():
     cmd = ["python", "nb.py"]
     extras = [Path("/opt/venv"), Path("/home/user/.local/bin")]
     with patch("mograder.grading.runner.shutil.which", return_value="/usr/bin/bwrap"):
-        wrapped = _maybe_bwrap_cmd(cmd, Path("/work"), True, ro_bind_extra=extras)
+        wrapped = _maybe_bwrap_cmd(cmd, Path("/work"), True, read_only=extras)
 
-    # Count --ro-bind occurrences: 1 for /, plus 2 extras = 3
-    ro_binds = [i for i, x in enumerate(wrapped) if x == "--ro-bind"]
-    assert len(ro_binds) == 3
-    # The extra paths should appear (resolved — on macOS /home → /System/Volumes/Data/home)
-    assert str(Path("/opt/venv").resolve()) in wrapped
-    assert str(Path("/home/user/.local/bin").resolve()) in wrapped
+    # /opt/venv is visible through the read-only root; hidden paths that exist
+    # are bound back (tests/test_grading_isolation.py runs the real thing)
+    assert wrapped[:4] == ["bwrap", "--ro-bind", "/", "/"]
+    assert wrapped[-len(cmd) :] == cmd
 
 
-def test_maybe_bwrap_cmd_fallback_when_missing():
-    """With use_bwrap=True but bwrap not found, returns original command."""
+def test_maybe_bwrap_cmd_refuses_when_missing():
+    """Asked for but not installed: student code must not run unprotected."""
     from mograder.grading.runner import _maybe_bwrap_cmd
 
-    cmd = ["python", "-m", "marimo"]
     with patch("mograder.grading.runner.shutil.which", return_value=None):
-        result = _maybe_bwrap_cmd(cmd, Path("/tmp"), True)
-
-    assert result == cmd
+        with pytest.raises(RuntimeError, match="not installed"):
+            _maybe_bwrap_cmd(["python", "nb.py"], Path("/tmp"), True)
 
 
 def test_isolated_run_gets_support_files_but_not_solution(tmp_path):

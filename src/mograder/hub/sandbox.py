@@ -48,17 +48,21 @@ def sandbox_command(
     hide: list[Path] = (),
     read_only: list[Path] = (),
     writable: list[Path] = (),
+    network: bool = True,
 ) -> list[str]:
     """Wrap *cmd* in bubblewrap.
 
     The root file system is read-only; home directories and *hide* are empty,
     except for *read_only* paths, *writable* files and *cwd* (writable).
+    Without *network* there is no network at all, not even localhost.
     """
     home = Path.home()
     hidden = [Path("/tmp"), Path("/home"), home, *(Path(p).resolve() for p in hide)]
     tops = [p for p in dict.fromkeys(hidden) if not _within(p.parent, hidden)]
     args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev"]
     args += [*_NAMESPACES, "--proc", "/proc"]
+    if not network:
+        args += ["--unshare-net"]
     for p in tops:
         args += ["--tmpfs", str(p)]
     args += ["--dir", str(home)]
