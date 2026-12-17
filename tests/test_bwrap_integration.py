@@ -79,7 +79,7 @@ def _python_bind_paths() -> list[Path]:
 def _run_in_bwrap(
     script: str,
     cwd: Path,
-    ro_bind_extra: list[Path] | None = None,
+    read_only: list[Path] | None = None,
     timeout: int = 10,
 ) -> subprocess.CompletedProcess[str]:
     """Run a short Python script inside bwrap via ``_maybe_bwrap_cmd``.
@@ -89,12 +89,12 @@ def _run_in_bwrap(
     """
     import sys
 
-    extras = _python_bind_paths() + (ro_bind_extra or [])
+    extras = _python_bind_paths() + (read_only or [])
     cmd = _maybe_bwrap_cmd(
         [sys.executable, "-c", script],
         cwd,
         use_bwrap=True,
-        ro_bind_extra=extras,
+        read_only=extras,
     )
     return subprocess.run(
         cmd,
@@ -280,7 +280,7 @@ class TestBwrapRoBindExtra:
     """Verify extra read-only bind mounts work correctly."""
 
     def test_extra_path_readable(self, tmp_path):
-        """Paths in ro_bind_extra are accessible inside the sandbox."""
+        """Paths in read_only are accessible inside the sandbox."""
         # Create a directory with a file that should be readable.
         extra_dir = tmp_path / "extra_data"
         extra_dir.mkdir()
@@ -293,12 +293,12 @@ class TestBwrapRoBindExtra:
         script = f"""\
 print(open({str(extra_dir / "secret.txt")!r}).read())
 """
-        r = _run_in_bwrap(script, work, ro_bind_extra=[extra_dir])
+        r = _run_in_bwrap(script, work, read_only=[extra_dir])
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip() == "shared-data"
 
     def test_extra_path_read_only(self, tmp_path):
-        """Paths in ro_bind_extra are NOT writable."""
+        """Paths in read_only are NOT writable."""
         extra_dir = tmp_path / "extra_ro"
         extra_dir.mkdir()
 
@@ -314,7 +314,7 @@ print(open({str(extra_dir / "secret.txt")!r}).read())
             except (OSError, PermissionError) as e:
                 print(f'BLOCKED:{{type(e).__name__}}')
         """)
-        r = _run_in_bwrap(script, work, ro_bind_extra=[extra_dir])
+        r = _run_in_bwrap(script, work, read_only=[extra_dir])
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip().startswith("BLOCKED:")
 
@@ -348,7 +348,7 @@ class TestBwrapCommandConstruction:
             [sys.executable, "-c", "import os; print(os.environ['BWRAP_TEST_VAR'])"],
             tmp_path,
             use_bwrap=True,
-            ro_bind_extra=extras,
+            read_only=extras,
         )
         env = {**os.environ, "BWRAP_TEST_VAR": "works"}
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=env)
