@@ -32,7 +32,7 @@ from mograder.hub.sandbox import sandbox_command, sandbox_problem
 # A stand-in for `marimo edit`: serves HTTP on a free port, prints its URL
 _FAKE_SERVER = textwrap.dedent(
     """
-    import http.server, sys
+    import http.server, socketserver, sys
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             body = ("hello " + self.path).encode()
@@ -43,7 +43,11 @@ _FAKE_SERVER = textwrap.dedent(
             self.wfile.write(body)
         def log_message(self, *a):
             pass
-    s = http.server.HTTPServer(("127.0.0.1", 0), H)
+    class S(http.server.HTTPServer):
+        def server_bind(self):  # skip getfqdn(): slow DNS on some CI runners
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = "localhost", self.server_address[1]
+    s = S(("127.0.0.1", 0), H)
     print(f"URL: http://127.0.0.1:{s.server_port}", flush=True)
     s.serve_forever()
     """
