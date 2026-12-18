@@ -211,6 +211,7 @@ from mograder.core.edit_sessions import (  # noqa: E402
     EditSessionManager,
     MarimoOptimizeMiddleware,
     build_edit_proxy_app,
+    grader_edit_sandbox,
 )
 
 from mograder._brand import FAVICON_LINK  # noqa: E402
@@ -225,7 +226,17 @@ _marimo_app = _builder.build()
 
 # --- Edit session proxy (headless marimo edit via reverse proxy) ---
 
-_edit_manager = EditSessionManager(base_url=_base_url.rstrip("/"))
+
+def _edit_sandbox(path: str):
+    """Students' work opens sandboxed (see ``grader_edit_sandbox``); the course
+    settings are read afresh, so a change applies to the next editor."""
+    _dir = Path(os.environ.get("MOGRADER_COURSE_DIR", "."))
+    return grader_edit_sandbox(path, _dir, load_config(_dir))
+
+
+_edit_manager = EditSessionManager(
+    base_url=_base_url.rstrip("/"), sandbox_for=_edit_sandbox
+)
 _edit_app = build_edit_proxy_app(_edit_manager)
 _authed_edit_app = TrustedProxyAuth(_edit_app)
 # Creating/stopping edit sessions (on any path) is for the grader's own

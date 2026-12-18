@@ -22,7 +22,11 @@ from mograder.transport.moodle_api import MoodleAPIClient
 
 ALLOC = (
     {"assignment": "A2", "marker": "fc", "name": "Facundo", "groups": ["PX914"]},
-    {"assignment": "A2", "marker": "vv", "groups": ["ES98E 15 credit", "ES98E 10 credit"]},
+    {
+        "assignment": "A2",
+        "marker": "vv",
+        "groups": ["ES98E 15 credit", "ES98E 10 credit"],
+    },
     {"assignment": "A9", "marker": "vv", "groups": ["ES98E 10 credit"]},
 )
 GROUPS = {"alice": ["PX914"], "bob": ["ES98E 15 credit"], "carol": ["ES98E 10 credit"]}
@@ -36,7 +40,10 @@ class TestRules:
 
     def test_groups_per_marker_and_prefix_match(self):
         assert allocated_groups(ALLOC, "A2-SensitivityAnalysis", "fc") == {"PX914"}
-        assert allocated_groups(ALLOC, "A2", "vv") == {"ES98E 15 credit", "ES98E 10 credit"}
+        assert allocated_groups(ALLOC, "A2", "vv") == {
+            "ES98E 15 credit",
+            "ES98E 10 credit",
+        }
         assert allocated_groups(ALLOC, "A3", "fc") == set()
         # "A2" must not match "A20" or "A2b" names that only share a prefix
         assert allocated_groups(ALLOC, "A20-Other", "fc") == set()
@@ -73,12 +80,18 @@ class TestRules:
             (d / f"{s}.py").write_text("")
         set_marking_open(tmp_path, a, True)
         kw = dict(allocation=ALLOC, group_lookup=GROUPS)
-        assert marker_may_edit(d / "alice.py", tmp_path, "autograded", marker="fc", **kw)
-        assert not marker_may_edit(d / "bob.py", tmp_path, "autograded", marker="fc", **kw)
+        assert marker_may_edit(
+            d / "alice.py", tmp_path, "autograded", marker="fc", **kw
+        )
+        assert not marker_may_edit(
+            d / "bob.py", tmp_path, "autograded", marker="fc", **kw
+        )
         assert marker_may_edit(d / "bob.py", tmp_path, "autograded", marker="vv", **kw)
         # closed for marking: nobody
         set_marking_open(tmp_path, a, False)
-        assert not marker_may_edit(d / "alice.py", tmp_path, "autograded", marker="fc", **kw)
+        assert not marker_may_edit(
+            d / "alice.py", tmp_path, "autograded", marker="fc", **kw
+        )
         # without an allocation, the original rule (open → any submission)
         set_marking_open(tmp_path, a, True)
         assert marker_may_edit(d / "bob.py", tmp_path, "autograded", marker="fc")
@@ -114,7 +127,9 @@ def test_existing_gradebook_is_migrated(tmp_path):
 
     db = tmp_path / "gb.db"
     con = sqlite3.connect(db)
-    con.execute("CREATE TABLE students (username TEXT PRIMARY KEY, full_name TEXT NOT NULL)")
+    con.execute(
+        "CREATE TABLE students (username TEXT PRIMARY KEY, full_name TEXT NOT NULL)"
+    )
     con.execute("INSERT INTO students VALUES ('alice', 'Alice')")
     con.commit()
     con.close()
@@ -128,7 +143,12 @@ def test_list_participants_reports_group_names():
     client = MoodleAPIClient("https://moodle.example", "tok")
     client._call = MagicMock(
         return_value=[
-            {"id": 1, "username": "alice", "fullname": "A", "groups": [{"id": 5, "name": "PX914"}]},
+            {
+                "id": 1,
+                "username": "alice",
+                "fullname": "A",
+                "groups": [{"id": 5, "name": "PX914"}],
+            },
             {"id": 2, "username": "bob", "fullname": "B"},
         ]
     )
@@ -162,17 +182,34 @@ def test_view_as_a_particular_marker():
 def test_username_template_when_moodle_hides_usernames():
     from mograder.transport.moodle_api import participant_username
 
-    assert participant_username({"username": "u1", "idnumber": "2"}, "u{idnumber_digits}") == "u1"
-    assert participant_username({"username": "", "idnumber": "1234567"}, "u{idnumber_digits}") == "u1234567"
-    assert participant_username({"idnumber": "ES1470235"}, "u{idnumber_digits}") == "u1470235"
+    assert (
+        participant_username({"username": "u1", "idnumber": "2"}, "u{idnumber_digits}")
+        == "u1"
+    )
+    assert (
+        participant_username(
+            {"username": "", "idnumber": "1234567"}, "u{idnumber_digits}"
+        )
+        == "u1234567"
+    )
+    assert (
+        participant_username({"idnumber": "ES1470235"}, "u{idnumber_digits}")
+        == "u1470235"
+    )
     assert participant_username({"idnumber": ""}, "u{idnumber_digits}") == ""
     assert participant_username({"idnumber": "1234567"}) == ""
-    client = MoodleAPIClient("https://moodle.example", "tok", username_template="u{idnumber_digits}")
-    client._call = MagicMock(return_value=[{"id": 1, "username": "", "idnumber": "7654321"}])
+    client = MoodleAPIClient(
+        "https://moodle.example", "tok", username_template="u{idnumber_digits}"
+    )
+    client._call = MagicMock(
+        return_value=[{"id": 1, "username": "", "idnumber": "7654321"}]
+    )
     assert client.list_participants(10)[0]["username"] == "u7654321"
 
 
 def test_config_loads_username_template(tmp_path):
-    (tmp_path / "mograder.toml").write_text('[moodle]\nusername_template = "u{idnumber_digits}"\n')
+    (tmp_path / "mograder.toml").write_text(
+        '[moodle]\nusername_template = "u{idnumber_digits}"\n'
+    )
     assert load_config(tmp_path).moodle_username_template == "u{idnumber_digits}"
     assert load_config(tmp_path / "missing").moodle_username_template is None

@@ -12,11 +12,15 @@ import atexit
 import logging
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from subprocess import PIPE, STDOUT
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -53,6 +57,8 @@ class HeadlessSession:
     proc: subprocess.Popen
     url: str  # raw URL from marimo stdout (e.g. http://127.0.0.1:3456)
     port: int  # extracted port number
+    uds: str | None = None  # Unix socket to reach a sandboxed editor through
+    workdirs: tuple[Path, ...] = ()  # temporary dirs to remove when it ends
 
 
 def spawn_headless_edit(
@@ -100,8 +106,17 @@ def spawn_headless_edit(
         env=env,
     )
     log.info("spawn_headless_edit: pid=%d", proc.pid)
+    raw_url = _wait_for_url(proc, spawn_timeout)
+    port = urlparse(raw_url).port or 0
+    return HeadlessSession(proc=proc, url=raw_url, port=port)
 
-    # Thread-based URL extraction (existing pattern from student_app.py)
+
+def _wait_for_url(proc: subprocess.Popen, spawn_timeout: float) -> str:
+    """The URL ``marimo edit`` prints; kills *proc* and raises TimeoutError if
+    none comes within *spawn_timeout* seconds."""
+    import logging
+
+    log = logging.getLogger("uvicorn.error")
     url_box: list[str] = []
     output_lines: list[str] = []
     found = threading.Event()
@@ -117,6 +132,7 @@ def spawn_headless_edit(
                 if m:
                     url_box.append(m.group(1))
                     found.set()
+        found.set()  # it ended without one: no need to wait any longer
 
     threading.Thread(target=drain, daemon=True).start()
     found.wait(timeout=spawn_timeout)
@@ -129,10 +145,141 @@ def spawn_headless_edit(
         )
         proc.kill()
         raise TimeoutError(f"marimo edit did not produce URL within {spawn_timeout}s")
+    return url_box[0]
 
-    raw_url = url_box[0]
-    port = urlparse(raw_url).port or 0
-    return HeadlessSession(proc=proc, url=raw_url, port=port)
+
+@dataclass
+class EditSandbox:
+    """How to open student work in the editor: in bubblewrap, with no network,
+    the server's secrets left out of its environment, and nothing of the course
+    visible but the notebook itself (writable) and its assignment's data files.
+    """
+
+    venv: Path | None  # trusted environment, from the assignment's source
+    support_dir: Path | None  # its data files, copied next to the notebook
+    hide: list[Path] = field(default_factory=list)
+    rlimit_as: int = 0
+
+
+def grader_edit_sandbox(
+    path: str | Path, course_dir: Path, config
+) -> EditSandbox | None:
+    """The sandbox for opening *path* in the grader's editor, or None to open it
+    as before: bubblewrap off (``[security] use_bubblewrap``), or a source or
+    release notebook (the instructor's own). Everything else, i.e. students'
+    work, runs sandboxed, with the packages of the assignment's source
+    notebook rather than whatever the student's header asks for."""
+    if not config.use_bubblewrap:
+        return None
+    root = Path(course_dir).resolve()
+    nb = Path(path).resolve()
+    try:
+        rel = nb.relative_to(root).parts
+    except ValueError:
+        rel = ()
+    if len(rel) >= 2 and rel[0] in (config.source_dir, config.release_dir):
+        return None
+    venv = support = None
+    if len(rel) >= 3:
+        source = root / config.source_dir / rel[1] / f"{rel[1]}.py"
+        if source.is_file():
+            from mograder.grading.runner import create_shared_sandbox
+
+            support = source.parent
+            venv = create_shared_sandbox(source)
+    hide = [root, Path("/etc/mograder"), nb.parent.parent]
+    return EditSandbox(venv, support, hide, config.rlimit_as)
+
+
+def spawn_sandboxed_edit(
+    path: str | Path,
+    box: EditSandbox,
+    *,
+    base_url: str,
+    timeout: float,
+    spawn_timeout: float = 120,
+) -> HeadlessSession:
+    """Spawn ``marimo edit`` on *path* inside bubblewrap without network.
+
+    The notebook appears, writable, in an otherwise empty temporary folder
+    (plus copies of the assignment's data files). The editor is reached
+    through a Unix socket the grader creates outside the sandbox and passes in
+    as an open file (see :mod:`mograder.core.uds_bridge`).
+    """
+    from mograder.grading.cells import is_release_aux_file
+    from mograder.grading.runner import _make_apply_rlimits, _venv_python
+    from mograder.hub.sandbox import clean_env, sandbox_command
+
+    if shutil.which("bwrap") is None:
+        raise RuntimeError("use_bubblewrap = true but bubblewrap is not installed")
+    nb = Path(path).resolve()
+    work = Path(tempfile.mkdtemp(prefix="mograder_edit_"))
+    sockdir = Path(tempfile.mkdtemp(prefix="mograder_sock_"))
+    try:
+        if box.support_dir is not None and box.support_dir.is_dir():
+            for f in box.support_dir.iterdir():
+                if (
+                    f.name not in (f"{box.support_dir.name}.py", nb.name)
+                    and is_release_aux_file(f)
+                    and not f.is_symlink()
+                ):
+                    shutil.copy2(f, work / f.name)
+        dest = work / nb.name
+        dest.touch()
+        sock = sockdir / "editor.sock"
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            listener.bind(str(sock))
+            listener.listen(64)
+            python = str(_venv_python(box.venv)) if box.venv else sys.executable
+            inner = [python, "-m", "marimo", "edit", "--no-sandbox", "--headless"]
+            inner += ["--host", "127.0.0.1", "--no-token", "--base-url", base_url]
+            inner += ["--timeout", str(timeout), str(dest)]
+            # run as a script (standard library only): the package itself
+            # may live where the sandbox hides it (e.g. an editable install)
+            from mograder.core import uds_bridge
+
+            bridge = Path(uds_bridge.__file__).resolve()
+            cmd = [sys.executable, "-I", str(bridge), str(listener.fileno())]
+            cmd += ["--", *inner]
+            read_only = [bridge, *([box.venv] if box.venv else [])]
+            if (Path.home() / ".local").is_dir():
+                read_only.append(Path.home() / ".local")
+            cmd = sandbox_command(
+                cmd,
+                work,
+                hide=[p for p in box.hide if p.is_dir()],
+                read_only=read_only,
+                network=False,
+                binds=[(nb, dest)],
+            )
+            proc = subprocess.Popen(
+                cmd,
+                stdout=PIPE,
+                stderr=STDOUT,
+                text=True,
+                start_new_session=True,
+                env=clean_env(),
+                cwd=work,
+                pass_fds=(listener.fileno(),),
+                preexec_fn=_make_apply_rlimits(0, 0, 0, box.rlimit_as)
+                if box.rlimit_as
+                else None,
+            )
+        finally:
+            listener.close()
+        raw_url = _wait_for_url(proc, spawn_timeout)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(sockdir, ignore_errors=True)
+        raise
+    return HeadlessSession(
+        proc=proc,
+        url=raw_url,
+        port=urlparse(raw_url).port or 0,
+        uds=str(sock),
+        workdirs=(work, sockdir),
+    )
 
 
 def rewrite_codespaces_url(raw_url: str) -> str:
@@ -226,6 +373,8 @@ class EditSession:
     path: str
     port: int
     proc: subprocess.Popen
+    uds: str | None = None
+    workdirs: tuple[Path, ...] = ()
     created_at: float = field(default_factory=time.time)
     last_activity: float = field(default_factory=time.time)
 
@@ -238,8 +387,15 @@ class EditSessionManager:
     cleaned up on each ``start()`` call and via an ``atexit`` handler.
     """
 
-    def __init__(self, base_url: str, idle_timeout: float = 1800):
+    def __init__(
+        self,
+        base_url: str,
+        idle_timeout: float = 1800,
+        sandbox_for=None,
+    ):
         self.sessions: dict[str, EditSession] = {}
+        # path -> EditSandbox to open it in, or None for an ordinary editor
+        self.sandbox_for = sandbox_for
         self.base_url = base_url.rstrip("/")
         self.idle_timeout = idle_timeout
         atexit.register(self.shutdown)
@@ -266,19 +422,27 @@ class EditSessionManager:
 
         session_id = uuid4().hex[:12]
         edit_base_url = f"{self.base_url}/_edit/{session_id}"
-        hs = spawn_headless_edit(
-            notebook_path,
-            base_url=edit_base_url,
-            host="127.0.0.1",
-            token=False,  # auth handled by TrustedProxyAuth
-            timeout=30,  # auto-shutdown after 30 min idle
-            spawn_timeout=120,  # --sandbox dep install can be slow
-        )
+        box = self.sandbox_for(notebook_path) if self.sandbox_for else None
+        if box is not None:
+            hs = spawn_sandboxed_edit(
+                notebook_path, box, base_url=edit_base_url, timeout=30
+            )
+        else:
+            hs = spawn_headless_edit(
+                notebook_path,
+                base_url=edit_base_url,
+                host="127.0.0.1",
+                token=False,  # auth handled by TrustedProxyAuth
+                timeout=30,  # auto-shutdown after 30 min idle
+                spawn_timeout=120,  # --sandbox dep install can be slow
+            )
         session = EditSession(
             session_id=session_id,
             path=notebook_path,
             port=hs.port,
             proc=hs.proc,
+            uds=hs.uds,
+            workdirs=hs.workdirs,
         )
         self.sessions[session_id] = session
         return session
@@ -302,6 +466,8 @@ class EditSessionManager:
             session.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+        for d in session.workdirs:
+            shutil.rmtree(d, ignore_errors=True)
         return True
 
     def cleanup_stale(self) -> None:
@@ -557,7 +723,9 @@ async def proxy_http_request(client, request, target_url: str, headers=None):
     return Response(content=content, status_code=resp.status_code, headers=headers)
 
 
-async def proxy_ws_relay(websocket, target_url: str, headers=None) -> None:
+async def proxy_ws_relay(
+    websocket, target_url: str, headers=None, unix_socket: str | None = None
+) -> None:
     """Relay WebSocket frames between *websocket* and upstream *target_url*.
 
     Caller must have already called ``await websocket.accept()``. *headers* are
@@ -572,9 +740,15 @@ async def proxy_ws_relay(websocket, target_url: str, headers=None) -> None:
     try:
         import websockets
 
-        async with websockets.connect(
-            target_url, max_size=None, additional_headers=headers
-        ) as upstream:
+        if unix_socket:
+            connect = websockets.unix_connect(
+                unix_socket, target_url, max_size=None, additional_headers=headers
+            )
+        else:
+            connect = websockets.connect(
+                target_url, max_size=None, additional_headers=headers
+            )
+        async with connect as upstream:
 
             async def client_to_upstream() -> None:
                 while True:
@@ -664,6 +838,10 @@ def build_edit_proxy_app(
         if request.url.query:
             target_url += f"?{request.url.query}"
 
+        if session.uds:
+            transport = httpx.AsyncHTTPTransport(uds=session.uds)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await proxy_http_request(client, request, target_url)
         return await proxy_http_request(_proxy_client, request, target_url)
 
     async def proxy_ws(websocket: WebSocket) -> None:
@@ -683,7 +861,7 @@ def build_edit_proxy_app(
             target += f"?{websocket.url.query}"
 
         await websocket.accept()
-        await proxy_ws_relay(websocket, target)
+        await proxy_ws_relay(websocket, target, unix_socket=session.uds)
 
     async def create_session(request: Request) -> JSONResponse:
         user = request.scope.get("user", {})
@@ -698,6 +876,8 @@ def build_edit_proxy_app(
             session = await asyncio.to_thread(manager.start, path)
         except TimeoutError as exc:
             return JSONResponse({"error": str(exc)}, status_code=504)
+        except RuntimeError as exc:  # e.g. the sandbox it needs is missing
+            return JSONResponse({"error": str(exc)}, status_code=500)
         return JSONResponse(
             {
                 "session_id": session.session_id,

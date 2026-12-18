@@ -91,6 +91,12 @@ If bubblewrap is missing or does not work, `autograde` refuses to run. (See also
 
 With or without it, the notebook's environment leaves out mograder's own settings and anything that looks like a secret, such as the Moodle token.
 
+### Opening a submission in the grader's editor
+
+With `use_bubblewrap = true`, the formgrader's ✎ editor opens students' work (anything but source and release notebooks) in the same kind of sandbox: no network, nothing of the course but the notebook itself (writable, so marking edits are saved) and copies of the assignment's data files, its own process list, and an environment without mograder's settings or secrets. It uses the Python environment of the assignment's *source* notebook, so packages named in a student's own header are never installed. The grader reaches the sandboxed editor through a Unix socket that it creates itself, outside the sandbox. Without bubblewrap, the editor runs the student's code as the grader's own user, with full access.
+
+Markers (GTAs) cannot open the editor unless `[defaults] marker_edit = true`.
+
 **Install bubblewrap**: `sudo dnf install bubblewrap` (RHEL/Fedora) or `sudo apt install bubblewrap` (Debian/Ubuntu).
 
 ## Layer 6: Integrity checking

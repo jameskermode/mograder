@@ -127,7 +127,7 @@ def marker_may_edit(
     open for marking: ``<course>/<autograded_dir>/<assignment>/<student>.py``,
     and (with an allocation) of a student in one of their groups. Nothing at
     all unless *enabled* (``[defaults] marker_edit``): the editor runs the
-    student's code outside the autograde sandbox."""
+    student's code (in a sandbox only with ``use_bubblewrap``)."""
     if not enabled:
         return False
     root = (Path(course_dir) / autograded_dir).resolve()

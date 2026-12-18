@@ -42,7 +42,8 @@ no_edit = false                    # disable "Edit" buttons in grader
 no_actions = false                 # disable action buttons in grader
 headless_edit = false              # open marimo edit in headless mode
 marker_edit = false                # let markers open submissions in the live editor
-                                   # (runs student code unsandboxed; instructors always may)
+                                   # (runs student code: sandboxed only with
+                                   # [security] use_bubblewrap; instructors always may)
 
 [rlimits]                          # resource caps for notebook subprocesses
 cpu = 600                          # CPU time limit in seconds

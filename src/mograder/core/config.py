@@ -35,7 +35,8 @@ class MograderConfig:
     no_actions: bool = False
     headless_edit: bool = False
     # markers may open the live marimo editor on a submission; it runs the
-    # student's code unsandboxed, so it is off unless the course turns it on
+    # student's code (sandboxed only with use_bubblewrap), so it is off unless
+    # the course turns it on
     marker_edit: bool = False
     # [rlimits] — resource caps for notebook subprocesses (0 = no limit)
     rlimit_cpu: int = 600  # seconds
