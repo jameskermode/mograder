@@ -3,6 +3,7 @@ proxying through the socket, and (where bubblewrap works) the real thing."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -49,6 +50,10 @@ _FAKE_SERVER = textwrap.dedent(
 )
 
 
+# Unix sockets, bubblewrap: the sandboxed editor is POSIX-only (in practice Linux)
+posix_only = pytest.mark.skipif(os.name == "nt", reason="POSIX only")
+
+
 @pytest.fixture
 def short_tmp():
     # Unix socket paths are limited to ~104 bytes; pytest's tmp_path is long
@@ -83,6 +88,7 @@ def bridge(short_tmp):
         proc.wait()
 
 
+@posix_only
 class TestBridge:
     def test_relays_http_over_socket(self, bridge):
         sock, url, _ = bridge
@@ -204,6 +210,7 @@ class TestManager:
             mgr.shutdown()
 
 
+@posix_only
 def test_sandbox_command_binds_source_to_dest():
     args = sandbox_command(
         ["true"], Path("/w"), network=False, binds=[(Path("/a/b.py"), Path("/w/b.py"))]
