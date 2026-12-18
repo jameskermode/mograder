@@ -34,6 +34,9 @@ class MograderConfig:
     no_edit: bool = False
     no_actions: bool = False
     headless_edit: bool = False
+    # markers may open the live marimo editor on a submission; it runs the
+    # student's code unsandboxed, so it is off unless the course turns it on
+    marker_edit: bool = False
     # [rlimits] — resource caps for notebook subprocesses (0 = no limit)
     rlimit_cpu: int = 600  # seconds
     rlimit_nproc: int = 512  # total user processes
@@ -121,6 +124,7 @@ def load_config(course_dir: Path) -> MograderConfig:
         no_edit=defaults.get("no_edit", False),
         no_actions=defaults.get("no_actions", False),
         headless_edit=defaults.get("headless_edit", False),
+        marker_edit=defaults.get("marker_edit", False),
         rlimit_cpu=rlimits.get("cpu", 600),
         rlimit_nproc=rlimits.get("nproc", 512),
         rlimit_nofile=rlimits.get("nofile", 256),

@@ -121,10 +121,15 @@ def marker_may_edit(
     marker: str = "",
     allocation: Allocation = (),
     group_lookup: Mapping[str, Iterable[str]] | None = None,
+    enabled: bool = True,
 ) -> bool:
     """A marker may open only an autograded submission of an assignment that is
     open for marking: ``<course>/<autograded_dir>/<assignment>/<student>.py``,
-    and (with an allocation) of a student in one of their groups."""
+    and (with an allocation) of a student in one of their groups. Nothing at
+    all unless *enabled* (``[defaults] marker_edit``): the editor runs the
+    student's code outside the autograde sandbox."""
+    if not enabled:
+        return False
     root = (Path(course_dir) / autograded_dir).resolve()
     try:
         rel = Path(path).resolve().relative_to(root)

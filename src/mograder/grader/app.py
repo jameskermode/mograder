@@ -178,9 +178,10 @@ def _():
         ]
 
     def may_edit(path) -> bool:
-        """Instructors may open any notebook; markers only autograded
-        submissions of assignments opened for marking (and, with an
-        allocation, of students in their groups)."""
+        """Instructors may open any notebook; markers (only with
+        ``[defaults] marker_edit``) only autograded submissions of
+        assignments opened for marking (and, with an allocation, of students
+        in their groups)."""
         return is_instructor() or _marking.marker_may_edit(
             path,
             COURSE_DIR,
@@ -188,6 +189,7 @@ def _():
             marker=current_user(),
             allocation=MARKING_ALLOCATION,
             group_lookup=group_lookup(),
+            enabled=MOGRADER_CONFIG.marker_edit,
         )
 
     def get_user_display() -> str:
@@ -1049,7 +1051,9 @@ def _(
 
         _edit_list = []
         for _s in _subs:
-            if MOGRADER_CONFIG.no_edit:
+            if MOGRADER_CONFIG.no_edit or not (
+                is_instructor() or MOGRADER_CONFIG.marker_edit
+            ):
                 _edit_list.append(mo.ui.button(label="\u270e", disabled=True))
             elif _s.autograded_path:
                 _p = _s.autograded_path

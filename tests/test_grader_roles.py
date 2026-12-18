@@ -113,3 +113,19 @@ class TestMarking:
             tmp_path / "autograded" / "A3" / ".." / ".." / "source" / "A3" / "A3.py"
         )
         assert not marker_may_edit(escape, tmp_path, "autograded")
+
+    def test_marker_edit_off(self, tmp_path):
+        sub = tmp_path / "autograded" / "A3" / "alice.py"
+        sub.parent.mkdir(parents=True)
+        sub.write_text("", encoding="utf-8")
+        set_marking_open(tmp_path, "A3", True)
+        assert not marker_may_edit(sub, tmp_path, "autograded", enabled=False)
+
+    def test_marker_edit_config_default_off(self, tmp_path):
+        from mograder.core.config import load_config
+
+        assert load_config(tmp_path).marker_edit is False
+        (tmp_path / "mograder.toml").write_text(
+            "[defaults]\nmarker_edit = true\n", encoding="utf-8"
+        )
+        assert load_config(tmp_path).marker_edit is True
