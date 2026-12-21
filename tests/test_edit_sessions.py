@@ -29,6 +29,7 @@ class TestSpawnHeadlessEdit:
             cmd = mock_popen.call_args[0][0]
             assert "--sandbox" in cmd
             assert "--headless" in cmd
+            assert "--skip-update-check" in cmd
             assert "--host" in cmd
             assert "127.0.0.1" in cmd
             assert "/tmp/test.py" in cmd

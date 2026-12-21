@@ -202,6 +202,7 @@ class TestBwrap:
         assert "--die-with-parent" in cmd
         assert "--unshare-net" not in cmd  # the hub connects over localhost
         assert cmd[cmd.index("--token-password") + 1] == "s3cret"
+        assert "--skip-update-check" in cmd  # no "Update available" toast for students
 
     def test_refuses_to_run_without_sandbox(self, sm, notebooks_dir):
         """Sandbox on but unavailable → no session, not an unprotected one."""

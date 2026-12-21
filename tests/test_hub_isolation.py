@@ -17,10 +17,12 @@ import subprocess
 import sys
 import threading
 import time
+from importlib.metadata import version as _version
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from packaging.version import Version as _Version
 import websockets
 from starlette.testclient import TestClient
 
@@ -30,6 +32,9 @@ from mograder.hub.app import create_hub_app
 from mograder.hub.proxy import _session_headers
 from mograder.hub.sandbox import clean_env, sandbox_problem
 from mograder.hub.spawner import SessionManager
+
+# marimo 0.26 moved saving to its host protocol (no POST /api/kernel/save)
+_MARIMO_SAVES_OVER_HOST = _Version(_version("marimo")) >= _Version("0.26")
 
 SECRET = "test-secret"
 needs_links = pytest.mark.skipif(os.name == "nt", reason="symbolic links")
@@ -308,6 +313,10 @@ def test_sandboxed_session_needs_the_hubs_token(hub, sandboxed):
 @pytest.mark.parametrize(
     "use_bubblewrap", [False, pytest.param(True, marks=needs_bwrap)]
 )
+@pytest.mark.skipif(
+    _MARIMO_SAVES_OVER_HOST,
+    reason="marimo >= 0.26 saves over its host protocol, not POST /api/kernel/save",
+)
 def test_student_can_save_their_work(hub, sandboxed, use_bubblewrap):
     """Saving needs more than the notebook itself: marimo also takes a lock."""
     sandboxed.use_bubblewrap = use_bubblewrap
@@ -341,7 +350,9 @@ def test_student_can_save_their_work(hub, sandboxed, use_bubblewrap):
                             "Marimo-Server-Token": token.group(1) if token else "",
                         },
                         json={
-                            "cellIds": ready["data"]["cell_ids"],
+                            # marimo < 0.26 lists the cells in kernel-ready; later
+                            # versions do not, and the first cell id is always Hbol
+                            "cellIds": ready["data"].get("cell_ids", ["Hbol"]),
                             "codes": ["x = 2"],
                             "names": ["_"],
                             "configs": [{}],

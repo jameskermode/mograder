@@ -364,6 +364,8 @@ class SessionManager:
             "edit",
             "--no-sandbox" if sandbox_dir else "--sandbox",
             "--headless",
+            # students cannot upgrade the hub's marimo: no "Update available" toast
+            "--skip-update-check",
             "--host",
             "127.0.0.1",
             "--port",
