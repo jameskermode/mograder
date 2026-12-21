@@ -31,8 +31,10 @@ exclude_path = ["site/404.html"]
 # Accept 429 (rate limit) as valid
 accept = ["200", "429"]
 
-# Timeout per request
+# Timeout per request. Timeouts are reported but don't fail the job: warwick.ac.uk
+# often doesn't answer GitHub's runners
 timeout = 30
+accept_timeouts = true
 
 # Don't check mail addresses
 include_mail = false

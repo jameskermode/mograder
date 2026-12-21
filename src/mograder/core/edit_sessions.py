@@ -232,7 +232,15 @@ def spawn_sandboxed_edit(
             listener.bind(str(sock))
             listener.listen(64)
             python = str(_venv_python(box.venv)) if box.venv else sys.executable
-            inner = [python, "-m", "marimo", "edit", "--no-sandbox", "--headless", "--skip-update-check"]
+            inner = [
+                python,
+                "-m",
+                "marimo",
+                "edit",
+                "--no-sandbox",
+                "--headless",
+                "--skip-update-check",
+            ]
             inner += ["--host", "127.0.0.1", "--no-token", "--base-url", base_url]
             inner += ["--timeout", str(timeout), str(dest)]
             # run as a script (standard library only): the package itself
